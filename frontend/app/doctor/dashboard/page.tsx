@@ -41,6 +41,12 @@ export default function DoctorDashboard() {
   const router = useRouter();
 
   useEffect(() => {
+    if (!auth) {
+      setError('Firebase configuration is missing. Please set NEXT_PUBLIC_FIREBASE_* environment variables.');
+      setIsLoading(false);
+      return;
+    }
+
     const unsubscribe = auth.onAuthStateChanged(async (user) => {
       if (!user) {
         router.push('/doctor/login');

@@ -2,12 +2,12 @@ const { initializeApp } = require('firebase/app');
 const { getFirestore, collection, addDoc, Timestamp } = require('firebase/firestore');
 
 const firebaseConfig = {
-  apiKey: "AIzaSyBRyWzGl9drPADQ1XrNgxL20V5tiD99Xxo",
-  authDomain: "help-c0571.firebaseapp.com",
-  projectId: "help-c0571",
-  storageBucket: "help-c0571.firebasestorage.app",
-  messagingSenderId: "600652981510",
-  appId: "1:600652981510:web:ce19bd0e00974a378d2a87"
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
 // Initialize Firebase
