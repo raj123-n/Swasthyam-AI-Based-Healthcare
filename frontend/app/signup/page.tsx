@@ -32,18 +32,25 @@ function SignUp() {
 
     try {
       await signUp(email, password);
-      // Create user profile in MongoDB
-      await fetch('http://localhost:5000/api/users', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name,
-          email,
-          createdAt: new Date(),
-        }),
-      });
+      // Create user profile in external backend if configured
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL;
+      if (apiBaseUrl) {
+        try {
+          await fetch(`${apiBaseUrl.replace(/\/$/, '')}/api/users`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              name,
+              email,
+              createdAt: new Date(),
+            }),
+          });
+        } catch (syncError) {
+          console.warn('User profile sync skipped:', syncError);
+        }
+      }
       router.push('/'); // Redirect to main page after successful signup
     } catch (err: any) {
       console.error('Signup error:', err);
@@ -63,18 +70,25 @@ function SignUp() {
 
     try {
       const result = await signInWithGoogle();
-      // Create user profile in MongoDB
-      await fetch('http://localhost:5000/api/users', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: result.user.displayName || '',
-          email: result.user.email,
-          createdAt: new Date(),
-        }),
-      });
+      // Create user profile in external backend if configured
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL;
+      if (apiBaseUrl) {
+        try {
+          await fetch(`${apiBaseUrl.replace(/\/$/, '')}/api/users`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              name: result.user.displayName || '',
+              email: result.user.email,
+              createdAt: new Date(),
+            }),
+          });
+        } catch (syncError) {
+          console.warn('User profile sync skipped:', syncError);
+        }
+      }
       router.push('/');
     } catch (err: any) {
       console.error('Google signup error:', err);

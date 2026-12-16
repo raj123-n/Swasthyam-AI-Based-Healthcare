@@ -43,7 +43,8 @@ export default function SymptomsPage() {
     setError(null);
 
     try {
-      const response = await fetch('http://127.0.0.1:11434/api/generate', {
+      const ollamaUrl = (process.env.NEXT_PUBLIC_OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
+      const response = await fetch(`${ollamaUrl}/api/generate`, {
         // Ensure your local server is running and accessible at this address.
         // Also, check the API endpoint and CORS configuration if needed.
         method: 'POST',
