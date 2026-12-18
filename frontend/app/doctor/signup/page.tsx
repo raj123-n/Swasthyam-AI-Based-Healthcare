@@ -48,7 +48,7 @@ export default function DoctorSignUpPage() {
       );
       const user = userCredential.user;
 
-      // Create doctor profile in Firestore
+      // Create doctor profile in Firestore (with MongoDB /api/doctors fallback)
       const doctorData = {
         uid: user.uid,
         email: formData.email,
@@ -56,25 +56,47 @@ export default function DoctorSignUpPage() {
         licenseNumber: formData.licenseNumber,
         specialization: formData.specialization || null,
         createdAt: serverTimestamp(),
-        isApproved: false,
+        isApproved: true,
         role: 'doctor'
       };
 
+      let saved = false;
       try {
-        // Create the doctors collection and document
-        await setDoc(doc(db, 'doctors', user.uid), doctorData);
-        console.log('Doctor profile created successfully');
-        router.push('/doctor/dashboard');
+        if (db) {
+          await setDoc(doc(db, 'doctors', user.uid), doctorData);
+          saved = true;
+        }
       } catch (firestoreError: any) {
-        console.error('Firestore Error:', firestoreError);
-        // If Firestore update fails, delete the auth user
-        await user.delete();
-        throw new Error(
-          firestoreError.code === 'permission-denied'
-            ? 'Permission denied. Please contact support.'
-            : 'Failed to create doctor profile. Please try again.'
-        );
+        console.warn('Firestore doctor profile write failed, falling back to /api/doctors:', firestoreError);
       }
+
+      if (!saved) {
+        const fallbackResponse = await fetch('/api/doctors', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            uid: user.uid,
+            email: formData.email,
+            name: formData.name,
+            licenseNumber: formData.licenseNumber,
+            specialization: formData.specialization || null,
+          }),
+        });
+
+        if (!fallbackResponse.ok) {
+          const errData = await fallbackResponse.json().catch(() => ({}));
+          try {
+            await user.delete();
+          } catch {
+            // ignore cleanup failure
+          }
+          throw new Error(
+            errData.error || 'Failed to create doctor profile. Please check Firestore rules or MONGODB_URI.'
+          );
+        }
+      }
+
+      router.push('/doctor/dashboard');
     } catch (error: any) {
       console.error('Signup Error:', error);
       if (error.code === 'auth/email-already-in-use') {

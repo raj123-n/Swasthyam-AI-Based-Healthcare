@@ -65,8 +65,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const errorMessage = error instanceof Error ? error.message : 'Failed to create appointment';
     return NextResponse.json(
-      { error: 'Failed to create appointment' },
+      { error: errorMessage },
       { status: 500 }
     );
   }
@@ -106,8 +107,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(appointments);
   } catch (error) {
     console.error('GET Error:', error);
+    const errorMessage = error instanceof Error ? error.message : 'Failed to fetch appointments';
     return NextResponse.json(
-      { error: 'Failed to fetch appointments' },
+      { error: errorMessage },
       { status: 500 }
     );
   }

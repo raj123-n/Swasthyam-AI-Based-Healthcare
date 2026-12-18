@@ -1,33 +1,53 @@
 import mongoose from 'mongoose';
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/swasthya';
+interface MongooseCache {
+  conn: typeof mongoose | null;
+  promise: Promise<typeof mongoose> | null;
+}
+
+declare global {
+  var _mongooseCache: MongooseCache | undefined;
+}
+
+const cached: MongooseCache = globalThis._mongooseCache || {
+  conn: null,
+  promise: null,
+};
+globalThis._mongooseCache = cached;
 
 export const connectDB = async () => {
+  const envUri = process.env.MONGODB_URI?.trim();
+  const isHostedProd = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+
+  if (!envUri && isHostedProd) {
+    throw new Error(
+      'MONGODB_URI is not configured. Add your MongoDB Atlas connection string in Vercel Environment Variables.'
+    );
+  }
+
+  const mongoUri = envUri || 'mongodb://127.0.0.1:27017/swasthya';
+
+  if (cached.conn && mongoose.connection.readyState === 1) {
+    return cached.conn;
+  }
+
+  if (!cached.promise) {
+    cached.promise = mongoose
+      .connect(mongoUri, {
+        serverSelectionTimeoutMS: 5000,
+        socketTimeoutMS: 45000,
+        bufferCommands: false,
+      })
+      .then((m) => m);
+  }
+
   try {
-    console.log('Attempting to connect to MongoDB...');
-    console.log('MongoDB URI:', MONGODB_URI);
-    
-    const conn = await mongoose.connect(MONGODB_URI, {
-      serverSelectionTimeoutMS: 5000, // Timeout after 5s instead of 30s
-      socketTimeoutMS: 45000, // Close sockets after 45 seconds of inactivity
-    });
-
-    console.log(`MongoDB Connected: ${conn.connection.host}`);
-    console.log('Database name:', conn.connection.name);
-    
-    // Add connection event listeners
-    mongoose.connection.on('error', (err) => {
-      console.error('MongoDB connection error:', err);
-    });
-
-    mongoose.connection.on('disconnected', () => {
-      console.log('MongoDB disconnected');
-    });
-
-    return conn;
+    cached.conn = await cached.promise;
+    return cached.conn;
   } catch (error) {
+    cached.promise = null;
     console.error('MongoDB connection error:', error);
-    throw error; // Re-throw the error to be handled by the caller
+    throw error;
   }
 };
 

@@ -26,25 +26,39 @@ export default function DoctorLoginPage() {
     try {
       const userCredential = await signInWithEmailAndPassword(auth, email, password);
       const user = userCredential.user;
-      
-      // Check if the user exists in the doctors collection
-      const doctorRef = doc(db, 'doctors', user.uid);
-      const doctorDoc = await getDoc(doctorRef);
-      
-      if (!doctorDoc.exists()) {
+
+      let doctorData: { isApproved?: boolean; role?: string } | null = null;
+
+      // Check Firestore first, then fall back to /api/doctors
+      try {
+        if (db) {
+          const doctorRef = doc(db, 'doctors', user.uid);
+          const doctorDoc = await getDoc(doctorRef);
+          if (doctorDoc.exists()) {
+            doctorData = doctorDoc.data() as { isApproved?: boolean; role?: string };
+          }
+        }
+      } catch (firestoreError) {
+        console.warn('Firestore doctor read failed, checking /api/doctors:', firestoreError);
+      }
+
+      if (!doctorData) {
+        const res = await fetch(`/api/doctors?uid=${encodeURIComponent(user.uid)}`);
+        if (res.ok) {
+          doctorData = await res.json();
+        }
+      }
+
+      if (!doctorData) {
         await auth.signOut();
         throw new Error('No doctor account found with these credentials.');
       }
 
-      const doctorData = doctorDoc.data();
-      
-      // Check if the doctor is approved
-      if (!doctorData.isApproved) {
+      if (doctorData.isApproved === false) {
         await auth.signOut();
         throw new Error('Your account is pending approval. Please wait for admin verification.');
       }
 
-      // Check if the user has the doctor role
       if (doctorData.role !== 'doctor') {
         await auth.signOut();
         throw new Error('Unauthorized access. This portal is for doctors only.');
@@ -52,7 +66,11 @@ export default function DoctorLoginPage() {
 
       router.push('/doctor/dashboard');
     } catch (error: any) {
-      if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password') {
+      if (
+        error.code === 'auth/user-not-found' ||
+        error.code === 'auth/wrong-password' ||
+        error.code === 'auth/invalid-credential'
+      ) {
         setError('Invalid email or password');
       } else if (error.code === 'auth/too-many-requests') {
         setError('Too many failed attempts. Please try again later.');

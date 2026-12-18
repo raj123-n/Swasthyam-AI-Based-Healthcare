@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ArrowLeft, Calendar, Phone, MapPin } from "lucide-react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Badge } from "@/components/ui/badge"
+import { useAuth } from "@/contexts/AuthContext"
 
 interface Appointment {
   _id: string;
@@ -50,6 +51,7 @@ interface FormErrors {
 
 export default function AppointmentPage() {
   const router = useRouter()
+  const { user } = useAuth()
   const [loading, setLoading] = useState(false)
   const [activeTab, setActiveTab] = useState<"book" | "view">("book")
   const [appointments, setAppointments] = useState<Appointment[]>([])
@@ -130,8 +132,11 @@ export default function AppointmentPage() {
     if (!formData.appointmentDate) {
       newErrors.appointmentDate = "Appointment date is required";
     } else {
-      const appointmentDate = new Date(formData.appointmentDate);
-      if (appointmentDate < new Date()) {
+      const [year, month, day] = formData.appointmentDate.split('-').map(Number);
+      const appointmentDate = new Date(year, month - 1, day);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      if (isNaN(appointmentDate.getTime()) || appointmentDate < today) {
         newErrors.appointmentDate = "Appointment date cannot be in the past";
       }
     }
@@ -180,7 +185,7 @@ export default function AppointmentPage() {
         symptoms: formData.symptoms.trim(),
         appointmentTime: formData.preferredTime,
         doctorEmail: "default@example.com",
-        patientEmail: "patient@example.com",
+        patientEmail: user?.email || "patient@example.com",
         status: 'pending'
       };
 
@@ -258,7 +263,7 @@ export default function AppointmentPage() {
       </header>
 
       <div className="container mx-auto px-4 py-8">
-        <Tabs defaultValue={activeTab} onValueChange={(value) => setActiveTab(value as "book" | "view")}>
+        <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "book" | "view")}>
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="book">Book Appointment</TabsTrigger>
             <TabsTrigger value="view">View Appointments</TabsTrigger>

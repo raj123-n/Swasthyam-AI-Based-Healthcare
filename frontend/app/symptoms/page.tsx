@@ -43,67 +43,21 @@ export default function SymptomsPage() {
     setError(null);
 
     try {
-      const ollamaUrl = (process.env.NEXT_PUBLIC_OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
-      const response = await fetch(`${ollamaUrl}/api/generate`, {
-        // Ensure your local server is running and accessible at this address.
-        // Also, check the API endpoint and CORS configuration if needed.
+      const response = await fetch('/api/symptoms', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          model: 'gemma3:1b',
-          prompt: `
-            As a medical AI assistant, analyze these symptoms and provide a structured analysis.
-            Consider these available doctor types: ${commonSymptoms.map(symptom => symptom.name).join(', ')}.
-
-            Format your response EXACTLY as JSON with this structure:
-            {
-              "severity": "low/medium/high",
-              "possibleConditions": ["condition1", "condition2"],
-              "recommendations": ["recommendation1", "recommendation2"],
-              "urgencyLevel": "description of urgency",
-              "recommendedDoctorTypes": ["doctor type 1", "doctor type 2"]
-            }
-
-            Symptoms: ${symptoms}
-
-            Rules:
-            1. recommendedDoctorTypes must ONLY include values from the available types listed above
-            2. severity must ONLY be "low", "medium", or "high"
-            3. Include at least 2 recommendations
-            4. Make urgencyLevel clear and actionable
-            5. If symptoms are severe, recommend immediate medical attention
-          `,
-          stream: false,
-        }),
+        body: JSON.stringify({ symptoms }),
       });
 
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
       const data = await response.json();
-      let responseText = data.response;
-
-      // Log the raw response for debugging
-      console.log('Raw Ollama Response:', responseText);
-
-      // Remove backticks and everything after the JSON object
-      responseText = responseText.replace(/```json\s*|```|\n\n.*$/gs, '').trim();
-
-      // Log the processed response before parsing
-      console.log('Processed Ollama Response:', responseText);
-
-      try {
-        const analysis = JSON.parse(responseText);
-        setAnalysis(analysis);
-        setActiveTab("results");
-      } catch (error) {
-        setError('Failed to parse AI analysis response. Please check the console for details.');
-        console.error('Error parsing Ollama response:', error);
-        console.error('Invalid JSON:', responseText); // Log the invalid JSON
+      if (!response.ok) {
+        throw new Error(data.error || `Request failed with status ${response.status}`);
       }
+
+      setAnalysis(data);
+      setActiveTab("results");
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to analyze symptoms. Please try again.');
       console.error('Error analyzing symptoms:', err);
