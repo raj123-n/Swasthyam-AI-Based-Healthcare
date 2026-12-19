@@ -51,6 +51,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signIn = async (email: string, password: string) => {
+    if (!auth) {
+      throw new Error('Firebase is not configured. Check NEXT_PUBLIC_FIREBASE_* environment variables.');
+    }
     try {
       const result = await signInWithEmailAndPassword(auth, email, password);
       setUser(result.user);
@@ -60,6 +63,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signUp = async (email: string, password: string) => {
+    if (!auth) {
+      throw new Error('Firebase is not configured. Check NEXT_PUBLIC_FIREBASE_* environment variables.');
+    }
     try {
       const result = await createUserWithEmailAndPassword(auth, email, password);
       setUser(result.user);
@@ -72,6 +78,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithGoogle = async (): Promise<UserCredential> => {
+    if (!auth) {
+      throw new Error('Firebase is not configured. Check NEXT_PUBLIC_FIREBASE_* environment variables.');
+    }
     try {
       const provider = new GoogleAuthProvider();
       const result = await signInWithPopup(auth, provider);
@@ -83,6 +92,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const startPhoneSignIn = async (phoneNumber: string): Promise<string> => {
+    if (!auth) {
+      throw new Error('Firebase is not configured. Check NEXT_PUBLIC_FIREBASE_* environment variables.');
+    }
     try {
       if (!window.recaptchaVerifier) {
         window.recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
@@ -102,6 +114,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const confirmPhoneSignIn = async (verificationId: string, code: string): Promise<void> => {
+    if (!auth) {
+      throw new Error('Firebase is not configured. Check NEXT_PUBLIC_FIREBASE_* environment variables.');
+    }
     try {
       const credential = PhoneAuthProvider.credential(verificationId, code);
       const result = await signInWithCredential(auth, credential);
@@ -112,6 +127,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
+    if (!auth) {
+      setUser(null);
+      return;
+    }
     try {
       await signOut(auth);
       setUser(null);

@@ -35,6 +35,12 @@ export default function DoctorSignUpPage() {
     setError('');
 
     try {
+      if (!auth) {
+        throw new Error(
+          'Firebase is not configured. Ensure NEXT_PUBLIC_FIREBASE_* environment variables are set and restart the server.'
+        );
+      }
+
       // Validate required fields
       if (!formData.email || !formData.password || !formData.name || !formData.licenseNumber) {
         throw new Error('Please fill in all required fields');

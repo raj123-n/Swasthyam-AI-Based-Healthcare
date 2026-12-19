@@ -24,6 +24,12 @@ export default function DoctorLoginPage() {
     setError('');
 
     try {
+      if (!auth) {
+        throw new Error(
+          'Firebase is not configured. Ensure NEXT_PUBLIC_FIREBASE_* environment variables are set and restart the server.'
+        );
+      }
+
       const userCredential = await signInWithEmailAndPassword(auth, email, password);
       const user = userCredential.user;
 
