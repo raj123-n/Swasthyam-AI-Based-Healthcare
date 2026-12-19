@@ -147,14 +147,16 @@ export default function DoctorDashboard() {
           return;
         }
 
-        const [doctorSnap, patientSnap] = await Promise.all([
-          getDoc(doc(db, 'doctors', user.uid)),
-          getDoc(doc(db, 'patients', user.uid)),
-        ]);
-        if (patientSnap.exists()) {
-          await auth.signOut();
-          router.push('/doctor/login');
-          return;
+        const doctorSnap = await getDoc(doc(db, 'doctors', user.uid));
+        try {
+          const patientSnap = await getDoc(doc(db, 'patients', user.uid));
+          if (patientSnap.exists()) {
+            await auth.signOut();
+            router.push('/doctor/login');
+            return;
+          }
+        } catch (patientErr) {
+          console.warn('Firestore patient check skipped on doctor dashboard:', patientErr);
         }
         const fsData = doctorSnap.exists() ? doctorSnap.data() : null;
         if (!fsData || fsData.isApproved !== true || fsData.role !== 'doctor') {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { createUserWithEmailAndPassword } from 'firebase/auth';
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword } from 'firebase/auth';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '@/app/config/firebase';
 import { Input } from '@/components/ui/input';
@@ -59,21 +59,51 @@ export default function DoctorSignUpPage() {
         );
       }
 
-      // 1. Create Firebase Auth user
-      const userCredential = await createUserWithEmailAndPassword(
-        auth,
-        formData.email.trim(),
-        formData.password
-      );
-      const user = userCredential.user;
-
-      // Ensure UID is not already a Patient in Firestore
-      const existingPatientSnap = await getDoc(doc(db, 'patients', user.uid));
-      if (existingPatientSnap.exists()) {
-        await auth.signOut();
-        throw new Error(
-          'This account is registered as a Patient. The same user cannot register as both Patient and Doctor.'
+      // 1. Create Firebase Auth user (or recover an incomplete registration if password matches and no role doc exists)
+      let user;
+      let createdNewAuthUser = false;
+      try {
+        const userCredential = await createUserWithEmailAndPassword(
+          auth,
+          formData.email.trim(),
+          formData.password
         );
+        user = userCredential.user;
+        createdNewAuthUser = true;
+      } catch (authErr: any) {
+        if (authErr?.code !== 'auth/email-already-in-use') {
+          throw authErr;
+        }
+        const existingCred = await signInWithEmailAndPassword(
+          auth,
+          formData.email.trim(),
+          formData.password
+        );
+        user = existingCred.user;
+
+        const existingDoctorSnap = await getDoc(doc(db, 'doctors', user.uid)).catch(() => null);
+        if (existingDoctorSnap?.exists()) {
+          await auth.signOut();
+          throw new Error(
+            'This doctor account is already registered. Please wait for Firebase admin approval or sign in.'
+          );
+        }
+      }
+
+      // Ensure UID is not already a Patient in Firestore (best-effort if patients rules are published)
+      try {
+        const existingPatientSnap = await getDoc(doc(db, 'patients', user.uid));
+        if (existingPatientSnap.exists()) {
+          await auth.signOut();
+          throw new Error(
+            'This account is registered as a Patient. The same user cannot register as both Patient and Doctor.'
+          );
+        }
+      } catch (patientCheckErr: any) {
+        if (patientCheckErr?.message?.includes('Patient')) {
+          throw patientCheckErr;
+        }
+        console.warn('Firestore patient pre-check skipped:', patientCheckErr);
       }
 
       // 2. Register pending doctor in backend (generates confidential credential, isApproved: false)
@@ -92,10 +122,14 @@ export default function DoctorSignUpPage() {
       const backendData = await backendResponse.json().catch(() => ({}));
 
       if (!backendResponse.ok || !backendData?.verificationCredential) {
-        try {
-          await user.delete();
-        } catch {
-          // ignore cleanup errors
+        if (createdNewAuthUser) {
+          try {
+            await user.delete();
+          } catch {
+            // ignore cleanup errors
+          }
+        } else {
+          await auth.signOut().catch(() => {});
         }
         throw new Error(
           backendData?.error ||
@@ -120,10 +154,14 @@ export default function DoctorSignUpPage() {
       } catch (firestoreError: any) {
         console.warn('Firestore Error:', firestoreError);
         await fetch(`/api/doctors?uid=${encodeURIComponent(user.uid)}`, { method: 'DELETE' }).catch(() => {});
-        try {
-          await user.delete();
-        } catch {
-          // ignore cleanup errors
+        if (createdNewAuthUser) {
+          try {
+            await user.delete();
+          } catch {
+            // ignore cleanup errors
+          }
+        } else {
+          await auth.signOut().catch(() => {});
         }
         throw new Error(
           firestoreError.code === 'permission-denied'

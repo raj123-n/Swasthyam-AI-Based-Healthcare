@@ -105,12 +105,19 @@ export default function DoctorLoginPage() {
       const user = userCredential.user;
 
       if (db) {
-        const patientSnap = await getDoc(doc(db, 'patients', user.uid));
-        if (patientSnap.exists()) {
-          await auth.signOut();
-          throw new Error(
-            'This account is registered as a Patient. The same user cannot log in to both Patient and Doctor portals.'
-          );
+        try {
+          const patientSnap = await getDoc(doc(db, 'patients', user.uid));
+          if (patientSnap.exists()) {
+            await auth.signOut();
+            throw new Error(
+              'This account is registered as a Patient. The same user cannot log in to both Patient and Doctor portals.'
+            );
+          }
+        } catch (patientErr: any) {
+          if (patientErr?.message?.includes('Patient')) {
+            throw patientErr;
+          }
+          console.warn('Firestore patient check skipped on doctor login:', patientErr);
         }
       }
 
