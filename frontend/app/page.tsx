@@ -1,37 +1,45 @@
 'use client';
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ArrowRight, UserPlus, LogIn } from "lucide-react";
 import { Stethoscope, Bell, Calendar, LogOut } from "lucide-react";
 import Link from "next/link";
-import { Textarea } from "@/components/ui/textarea";
-import { Loader2, AlertCircle } from "lucide-react";
 import { useAuth } from '@/contexts/AuthContext';
+import { checkUserRoleAndRegistration } from '@/lib/patientClient';
 import { useRouter } from 'next/navigation';
 import LanguageSelector from './components/LanguageSelector';
 
 export default function Page() {
-  const [symptoms, setSymptoms] = useState("");
-  const [analysis, setAnalysis] = useState<string>("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { user, logout } = useAuth();
+  const [userRole, setUserRole] = useState<'doctor' | 'patient' | null>(null);
   const router = useRouter();
+
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setUserRole(null);
+      return;
+    }
+    checkUserRoleAndRegistration(user.uid, user.email).then((res) => {
+      if (!active) return;
+      if (res.status === 'is-doctor') setUserRole('doctor');
+      else if (res.status === 'registered') setUserRole('patient');
+      else setUserRole(null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const handleLogout = async () => {
     try {
       await logout();
       router.push('/login');
     } catch (error) {
-      console.error('Failed to logout:', error);
+      console.warn('Failed to logout:', error);
     }
-  };
-
-  const analyzeSymptoms = async () => {
-    if (!symptoms.trim()) return;
-    // Rest of the analyze symptoms code...
   };
 
   return (
@@ -91,9 +99,15 @@ export default function Page() {
                     <p className="text-sm text-gray-500">Signed in as</p>
                     <p className="text-gray-900 font-medium">{user.email || user.phoneNumber}</p>
                   </div>
-                  <Button asChild size="sm" className="bg-green-600 hover:bg-green-700">
-                    <Link href="/dashboard">Patient Page</Link>
-                  </Button>
+                  {userRole === 'doctor' ? (
+                    <Button asChild size="sm" className="bg-emerald-600 hover:bg-emerald-700">
+                      <Link href="/doctor/dashboard">Doctor Dashboard</Link>
+                    </Button>
+                  ) : userRole === 'patient' ? (
+                    <Button asChild size="sm" className="bg-green-600 hover:bg-green-700">
+                      <Link href="/dashboard">Patient Page</Link>
+                    </Button>
+                  ) : null}
                   <Button
                     variant="outline"
                     onClick={handleLogout}

@@ -147,7 +147,15 @@ export default function DoctorDashboard() {
           return;
         }
 
-        const doctorSnap = await getDoc(doc(db, 'doctors', user.uid));
+        const [doctorSnap, patientSnap] = await Promise.all([
+          getDoc(doc(db, 'doctors', user.uid)),
+          getDoc(doc(db, 'patients', user.uid)),
+        ]);
+        if (patientSnap.exists()) {
+          await auth.signOut();
+          router.push('/doctor/login');
+          return;
+        }
         const fsData = doctorSnap.exists() ? doctorSnap.data() : null;
         if (!fsData || fsData.isApproved !== true || fsData.role !== 'doctor') {
           await auth.signOut();

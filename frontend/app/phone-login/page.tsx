@@ -2,6 +2,11 @@
 
 import { Suspense, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
+import {
+  checkUserRoleAndRegistration,
+  markPatientOtpVerified,
+  savePatientProfile,
+} from '@/lib/patientClient';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
@@ -9,166 +14,164 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { AlertCircle, CheckCircle2, Loader2, Phone } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, Mail } from 'lucide-react';
 
 type Mode = 'login' | 'register';
-type Step = 'phone' | 'otp' | 'details' | 'registered';
 
-function mapPhoneAuthError(err: any): string {
-  const code = err?.code || '';
-  if (code === 'auth/operation-not-allowed' || code === 'auth/billing-not-enabled') {
-    return 'Phone OTP is not enabled in Firebase Console yet. Enable Authentication → Sign-in method → Phone (and add Test Phone Numbers for free testing).';
-  }
-  if (code === 'auth/invalid-phone-number') {
-    return 'Invalid phone number. Enter a 10-digit mobile number or include country code (e.g. +919876543210).';
-  }
-  if (code === 'auth/invalid-verification-code') {
-    return 'Invalid OTP code. Please double-check the 6-digit code and try again.';
-  }
-  if (code === 'auth/code-expired') {
-    return 'OTP has expired. Please request a new OTP.';
-  }
-  if (code === 'auth/too-many-requests') {
-    return 'Too many OTP attempts. Please wait a bit before trying again.';
-  }
-  return err?.message || 'Phone verification failed. Please try again.';
-}
-
-function PhoneAuthContent() {
+function EmailOtpContent() {
   const searchParams = useSearchParams();
   const initialMode: Mode = searchParams.get('mode') === 'register' ? 'register' : 'login';
 
   const [mode, setMode] = useState<Mode>(initialMode);
-  const [step, setStep] = useState<Step>('phone');
-  const [phone, setPhone] = useState('');
-  const [otp, setOtp] = useState('');
-  const [verificationId, setVerificationId] = useState('');
-  const [verifiedUid, setVerifiedUid] = useState('');
-  const [verifiedPhone, setVerifiedPhone] = useState('');
-
-  // First-time registration fields
   const [name, setName] = useState('');
   const [village, setVillage] = useState('');
-  const [age, setAge] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpToken, setOtpToken] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [registeredDone, setRegisteredDone] = useState(false);
 
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
   const router = useRouter();
-  const { startPhoneSignIn, confirmPhoneSignIn, logout } = useAuth();
+  const { signIn, signUp, logout } = useAuth();
 
   const resetFlow = (nextMode: Mode) => {
     setMode(nextMode);
-    setStep('phone');
     setOtp('');
-    setVerificationId('');
-    setVerifiedUid('');
-    setVerifiedPhone('');
+    setOtpToken('');
+    setOtpSent(false);
+    setRegisteredDone(false);
     setError('');
     setInfo('');
   };
 
-  const handleSendOtp = async (e: React.FormEvent) => {
+  const handleSendEmailOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setInfo('');
     setIsLoading(true);
 
     try {
-      const vid = await startPhoneSignIn(phone.trim());
-      setVerificationId(vid);
-      setStep('otp');
-      setInfo('OTP sent to your phone number.');
-    } catch (err: any) {
-      console.error('Send OTP error:', err);
-      setError(mapPhoneAuthError(err));
-    } finally {
-      setIsLoading(false);
-    }
-  };
+      if (mode === 'register' && password.length < 6) {
+        throw new Error('Password must be at least 6 characters long.');
+      }
 
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setInfo('');
-    setIsLoading(true);
-
-    try {
-      const verifiedUser = await confirmPhoneSignIn(verificationId, otp);
-      const userPhone = verifiedUser.phoneNumber || phone.trim();
-
-      const checkRes = await fetch(
-        `/api/patients?uid=${encodeURIComponent(verifiedUser.uid)}&phone=${encodeURIComponent(userPhone)}`
-      );
-
+      // In login mode, verify Firebase credentials first so we confirm ownership and role
       if (mode === 'login') {
-        if (!checkRes.ok) {
+        const cred = await signIn(email.trim(), password);
+        const roleCheck = await checkUserRoleAndRegistration(cred.user.uid, cred.user.email);
+
+        if (roleCheck.status === 'is-doctor') {
           await logout();
-          setError(
-            'This phone number is not registered yet. First-time patients must register before logging in.'
+          throw new Error(
+            'This account is registered as a Doctor. The same user cannot log in to both Doctor and Patient portals.'
           );
-          setStep('phone');
-          return;
         }
-        router.push('/dashboard');
-        return;
-      }
 
-      // First-time registration mode
-      if (checkRes.ok) {
+        if (roleCheck.status === 'unregistered') {
+          await logout();
+          throw new Error(
+            'No registered patient account found. First-time patients must register before logging in.'
+          );
+        }
+
         await logout();
-        setError('This phone number is already registered. Please log in instead.');
-        setMode('login');
-        setStep('phone');
-        setOtp('');
-        return;
       }
 
-      setVerifiedUid(verifiedUser.uid);
-      setVerifiedPhone(userPhone);
-      setStep('details');
-      setInfo('Phone verified! Complete your first-time patient registration below.');
-    } catch (err: any) {
-      console.error('Verify OTP error:', err);
-      setError(mapPhoneAuthError(err));
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleCompleteRegistration = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setIsLoading(true);
-
-    try {
-      const res = await fetch('/api/patients', {
+      const res = await fetch('/api/otp/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          uid: verifiedUid,
-          phone: verifiedPhone,
+          email: email.trim(),
           name: name.trim(),
-          village: village.trim(),
-          age: age ? Number(age) : null,
-          email: email.trim() || undefined,
-          authMethod: 'phone',
+          purpose: mode,
         }),
       });
-
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to complete registration.');
+      if (!res.ok || !data?.otpToken) {
+        throw new Error(data?.error || 'Failed to send OTP to your registered email.');
       }
 
-      // Sign out so the user logs in explicitly on the Patient Login flow
-      await logout();
-      setStep('registered');
+      setOtpToken(data.otpToken);
+      setOtpSent(true);
+      setInfo(data.message || `6-digit OTP sent to ${email.trim()}.`);
     } catch (err: any) {
-      console.error('Patient registration error:', err);
-      setError(err.message || 'Failed to register patient.');
+      console.warn('Email OTP send warning:', err);
+      const code = err?.code || '';
+      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+        setError('Invalid email or password.');
+      } else {
+        setError(err.message || 'Failed to send OTP.');
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setInfo('');
+    setIsLoading(true);
+
+    try {
+      const verifyRes = await fetch('/api/otp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          otp: otp.trim(),
+          otpToken,
+          purpose: mode,
+        }),
+      });
+      const verifyData = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok || !verifyData?.verified) {
+        throw new Error(verifyData?.error || 'Invalid or expired OTP.');
+      }
+
+      if (mode === 'register') {
+        const cred = await signUp(email.trim(), password);
+        const roleCheck = await checkUserRoleAndRegistration(cred.user.uid, email.trim());
+        if (roleCheck.status === 'is-doctor') {
+          await logout();
+          throw new Error(
+            'This account is registered as a Doctor. Same user cannot register as both Doctor and Patient.'
+          );
+        }
+
+        await savePatientProfile({
+          uid: cred.user.uid,
+          name: name.trim(),
+          email: email.trim().toLowerCase(),
+          village: village.trim(),
+          authMethod: 'email-otp',
+          otpVerified: true,
+        });
+
+        await logout();
+        setRegisteredDone(true);
+        return;
+      }
+
+      // Login mode
+      const cred = await signIn(email.trim(), password);
+      const roleCheck = await checkUserRoleAndRegistration(cred.user.uid, cred.user.email);
+      if (roleCheck.status !== 'registered') {
+        await logout();
+        throw new Error('Only registered patient accounts can access the Patient Page.');
+      }
+
+      await markPatientOtpVerified(cred.user.uid);
+      router.push('/dashboard');
+    } catch (err: any) {
+      console.warn('Email OTP verify warning:', err);
+      await logout().catch(() => {});
+      setError(err.message || 'Verification failed.');
     } finally {
       setIsLoading(false);
     }
@@ -176,26 +179,23 @@ function PhoneAuthContent() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div id="recaptcha-container" />
       <Card className="w-full max-w-md">
         <CardHeader>
           <div className="flex items-center justify-center mb-2">
             <div className="w-12 h-12 rounded-full bg-green-100 flex items-center justify-center">
-              <Phone className="h-6 w-6 text-green-700" />
+              <Mail className="h-6 w-6 text-green-700" />
             </div>
           </div>
           <CardTitle className="text-center text-2xl font-bold">
-            {mode === 'register' ? 'Patient OTP Registration' : 'Patient OTP Login'}
+            {mode === 'register' ? 'Patient Email OTP Registration' : 'Patient Email OTP Login'}
           </CardTitle>
           <CardDescription className="text-center">
-            {mode === 'register'
-              ? 'First-time patients verify via OTP and register before logging in'
-              : 'Log in with your registered phone number and OTP'}
+            OTP is sent to your registered email address (not phone SMS)
           </CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {step !== 'registered' && step !== 'details' && (
+          {!registeredDone && !otpSent && (
             <Tabs value={mode} onValueChange={(v) => resetFlow(v as Mode)} className="w-full">
               <TabsList className="grid w-full grid-cols-2">
                 <TabsTrigger value="login">Patient Login</TabsTrigger>
@@ -209,7 +209,7 @@ function PhoneAuthContent() {
               <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
               <div className="space-y-1">
                 <p>{error}</p>
-                {mode === 'login' && error.includes('not registered') && (
+                {mode === 'login' && error.includes('register before') && (
                   <button
                     type="button"
                     onClick={() => resetFlow('register')}
@@ -228,40 +228,92 @@ function PhoneAuthContent() {
             </div>
           )}
 
-          {step === 'phone' && (
-            <form onSubmit={handleSendOtp} className="space-y-4">
+          {registeredDone ? (
+            <div className="text-center space-y-4 py-2">
+              <CheckCircle2 className="h-12 w-12 text-green-600 mx-auto" />
+              <div className="space-y-1">
+                <h3 className="font-semibold text-lg text-green-800">Registration Complete!</h3>
+                <p className="text-sm text-gray-600">
+                  {email} is now registered. Log in to access your Patient Page.
+                </p>
+              </div>
+              <Button
+                className="w-full bg-green-600 hover:bg-green-700"
+                onClick={() => resetFlow('login')}
+              >
+                Proceed to Patient Login
+              </Button>
+            </div>
+          ) : !otpSent ? (
+            <form onSubmit={handleSendEmailOtp} className="space-y-4">
+              {mode === 'register' && (
+                <>
+                  <div>
+                    <Label htmlFor="name">Full Name</Label>
+                    <Input
+                      id="name"
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      required
+                      className="mt-1"
+                      placeholder="Enter your full name"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="village">Village / City</Label>
+                    <Input
+                      id="village"
+                      type="text"
+                      value={village}
+                      onChange={(e) => setVillage(e.target.value)}
+                      required
+                      className="mt-1"
+                      placeholder="Enter your village or city"
+                    />
+                  </div>
+                </>
+              )}
               <div>
-                <Label htmlFor="phone">Phone Number</Label>
+                <Label htmlFor="email">Registered Email Address</Label>
                 <Input
-                  id="phone"
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   required
                   className="mt-1"
-                  placeholder="+91 9876543210 or 10-digit number"
+                  placeholder="patient@example.com"
                 />
-                <p className="text-xs text-gray-500 mt-1">
-                  10-digit numbers default to +91. Include country code for other regions.
-                </p>
+              </div>
+              <div>
+                <Label htmlFor="password">Password</Label>
+                <Input
+                  id="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  className="mt-1"
+                  placeholder="••••••••"
+                  minLength={6}
+                />
               </div>
               <Button type="submit" className="w-full bg-green-600 hover:bg-green-700" disabled={isLoading}>
                 {isLoading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Sending OTP...
+                    Sending Email OTP...
                   </>
                 ) : (
-                  'Send OTP'
+                  'Send OTP to Registered Email'
                 )}
               </Button>
             </form>
-          )}
-
-          {step === 'otp' && (
-            <form onSubmit={handleVerifyOtp} className="space-y-4">
+          ) : (
+            <form onSubmit={handleVerifyOtpSubmit} className="space-y-4">
               <div>
-                <Label htmlFor="otp">Enter 6-Digit OTP</Label>
+                <Label htmlFor="otp">Enter 6-Digit Email OTP</Label>
                 <Input
                   id="otp"
                   type="text"
@@ -278,10 +330,10 @@ function PhoneAuthContent() {
                 {isLoading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Verifying OTP...
+                    Verifying...
                   </>
                 ) : mode === 'register' ? (
-                  'Verify OTP & Continue Registration'
+                  'Verify OTP & Register'
                 ) : (
                   'Verify OTP & Log In'
                 )}
@@ -291,107 +343,21 @@ function PhoneAuthContent() {
                 variant="outline"
                 className="w-full"
                 onClick={() => {
-                  setStep('phone');
+                  setOtpSent(false);
                   setOtp('');
                   setError('');
                   setInfo('');
                 }}
               >
-                Change Phone Number
+                Back
               </Button>
             </form>
-          )}
-
-          {step === 'details' && (
-            <form onSubmit={handleCompleteRegistration} className="space-y-4">
-              <div>
-                <Label htmlFor="regName">Full Name</Label>
-                <Input
-                  id="regName"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                  className="mt-1"
-                  placeholder="Enter your full name"
-                />
-              </div>
-              <div>
-                <Label htmlFor="regVillage">Village / City</Label>
-                <Input
-                  id="regVillage"
-                  type="text"
-                  value={village}
-                  onChange={(e) => setVillage(e.target.value)}
-                  required
-                  className="mt-1"
-                  placeholder="Enter your village or city"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label htmlFor="regAge">Age</Label>
-                  <Input
-                    id="regAge"
-                    type="number"
-                    min={1}
-                    max={120}
-                    value={age}
-                    onChange={(e) => setAge(e.target.value)}
-                    className="mt-1"
-                    placeholder="Age"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="regEmail">Email (Optional)</Label>
-                  <Input
-                    id="regEmail"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="mt-1"
-                    placeholder="Optional"
-                  />
-                </div>
-              </div>
-              <Button type="submit" className="w-full bg-green-600 hover:bg-green-700" disabled={isLoading}>
-                {isLoading ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Registering...
-                  </>
-                ) : (
-                  'Complete Registration'
-                )}
-              </Button>
-            </form>
-          )}
-
-          {step === 'registered' && (
-            <div className="text-center space-y-4 py-2">
-              <CheckCircle2 className="h-12 w-12 text-green-600 mx-auto" />
-              <div className="space-y-1">
-                <h3 className="font-semibold text-lg text-green-800">Registration Complete!</h3>
-                <p className="text-sm text-gray-600">
-                  Your phone number ({verifiedPhone}) is now registered. Log in via OTP to open your Patient Page.
-                </p>
-              </div>
-              <Button
-                className="w-full bg-green-600 hover:bg-green-700"
-                onClick={() => {
-                  setPhone(verifiedPhone);
-                  resetFlow('login');
-                }}
-              >
-                Proceed to Patient OTP Login
-              </Button>
-            </div>
           )}
         </CardContent>
 
         <CardFooter className="flex flex-col space-y-2 text-center text-sm text-gray-600">
           <Link href="/login" className="font-medium text-green-600 hover:text-green-500">
-            Use Email / Google Sign In instead
+            Back to Standard Patient Login
           </Link>
         </CardFooter>
       </Card>
@@ -408,7 +374,7 @@ export default function PhoneLoginPage() {
         </div>
       }
     >
-      <PhoneAuthContent />
+      <EmailOtpContent />
     </Suspense>
   );
 }

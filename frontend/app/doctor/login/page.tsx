@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { useRouter } from 'next/navigation';
-import { auth } from '@/app/config/firebase';
+import { auth, db } from '@/app/config/firebase';
+import { doc, getDoc } from 'firebase/firestore';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
@@ -102,6 +103,17 @@ export default function DoctorLoginPage() {
       // 1. Authenticate with Firebase Auth
       const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
       const user = userCredential.user;
+
+      if (db) {
+        const patientSnap = await getDoc(doc(db, 'patients', user.uid));
+        if (patientSnap.exists()) {
+          await auth.signOut();
+          throw new Error(
+            'This account is registered as a Patient. The same user cannot log in to both Patient and Doctor portals.'
+          );
+        }
+      }
+
       const idToken = await user.getIdToken();
 
       // 2. Verify Firebase Firestore approval & Doctor Credential ID on backend

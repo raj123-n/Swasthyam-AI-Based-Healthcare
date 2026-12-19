@@ -7,6 +7,13 @@ interface SendCredentialEmailParams {
   licenseNumber?: string;
 }
 
+interface SendPatientOtpParams {
+  to: string;
+  name?: string;
+  otp: string;
+  purpose?: 'register' | 'login';
+}
+
 export class EmailConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -14,52 +21,17 @@ export class EmailConfigError extends Error {
   }
 }
 
-export async function sendDoctorCredentialEmail({
+async function deliverEmail({
   to,
-  name,
-  credentialId,
-  licenseNumber,
-}: SendCredentialEmailParams): Promise<void> {
-  const subject = 'Swasthyam Doctor Account Approved — Your Login Credential ID';
-  const text = [
-    `Hello Dr. ${name},`,
-    '',
-    'Your doctor registration on Swasthyam has been approved by the administrator.',
-    '',
-    `Verified Doctor Credential ID: ${credentialId}`,
-    licenseNumber ? `Medical License Number: ${licenseNumber}` : '',
-    '',
-    'Use your registered email, password, and this Doctor Credential ID on the Doctor Login page to access your dashboard.',
-    'Please keep this credential confidential.',
-    '',
-    'Regards,',
-    'Swasthyam Healthcare Team',
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 10px;">
-      <h2 style="color: #166534; margin-top: 0;">Doctor Account Approved</h2>
-      <p style="color: #374151;">Hello <strong>Dr. ${name}</strong>,</p>
-      <p style="color: #374151;">
-        Your doctor registration on <strong>Swasthyam</strong> has been approved. Use the confidential Doctor Credential ID below to sign in to the Doctor Dashboard:
-      </p>
-      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 16px; text-align: center; margin: 20px 0;">
-        <div style="font-size: 12px; color: #15803d; text-transform: uppercase; letter-spacing: 0.08em;">Verified Doctor Credential ID</div>
-        <div style="font-size: 24px; font-weight: bold; font-family: monospace; color: #14532d; margin-top: 6px;">${credentialId}</div>
-      </div>
-      ${
-        licenseNumber
-          ? `<p style="font-size: 13px; color: #4b5563;">Verified License Number: <strong>${licenseNumber}</strong></p>`
-          : ''
-      }
-      <p style="font-size: 13px; color: #6b7280;">
-        Please keep this credential confidential and do not share it with anyone.
-      </p>
-    </div>
-  `;
-
+  subject,
+  text,
+  html,
+}: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<void> {
   const resendApiKey = process.env.RESEND_API_KEY?.trim();
   if (resendApiKey) {
     const from = process.env.EMAIL_FROM?.trim() || 'Swasthyam Healthcare <onboarding@resend.dev>';
@@ -109,4 +81,94 @@ export async function sendDoctorCredentialEmail({
     text,
     html,
   });
+}
+
+export async function sendDoctorCredentialEmail({
+  to,
+  name,
+  credentialId,
+  licenseNumber,
+}: SendCredentialEmailParams): Promise<void> {
+  const subject = 'Swasthyam Doctor Account Approved — Your Login Credential ID';
+  const text = [
+    `Hello Dr. ${name},`,
+    '',
+    'Your doctor registration on Swasthyam has been approved by the administrator.',
+    '',
+    `Verified Doctor Credential ID: ${credentialId}`,
+    licenseNumber ? `Medical License Number: ${licenseNumber}` : '',
+    '',
+    'Use your registered email, password, and this Doctor Credential ID on the Doctor Login page to access your dashboard.',
+    'Please keep this credential confidential.',
+    '',
+    'Regards,',
+    'Swasthyam Healthcare Team',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 10px;">
+      <h2 style="color: #166534; margin-top: 0;">Doctor Account Approved</h2>
+      <p style="color: #374151;">Hello <strong>Dr. ${name}</strong>,</p>
+      <p style="color: #374151;">
+        Your doctor registration on <strong>Swasthyam</strong> has been approved. Use the confidential Doctor Credential ID below to sign in to the Doctor Dashboard:
+      </p>
+      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 16px; text-align: center; margin: 20px 0;">
+        <div style="font-size: 12px; color: #15803d; text-transform: uppercase; letter-spacing: 0.08em;">Verified Doctor Credential ID</div>
+        <div style="font-size: 24px; font-weight: bold; font-family: monospace; color: #14532d; margin-top: 6px;">${credentialId}</div>
+      </div>
+      ${
+        licenseNumber
+          ? `<p style="font-size: 13px; color: #4b5563;">Verified License Number: <strong>${licenseNumber}</strong></p>`
+          : ''
+      }
+      <p style="font-size: 13px; color: #6b7280;">
+        Please keep this credential confidential and do not share it with anyone.
+      </p>
+    </div>
+  `;
+
+  await deliverEmail({ to, subject, text, html });
+}
+
+export async function sendPatientOtpEmail({
+  to,
+  name,
+  otp,
+  purpose = 'register',
+}: SendPatientOtpParams): Promise<void> {
+  const actionLabel = purpose === 'login' ? 'Patient Login Verification' : 'First-Time Patient Registration';
+  const subject = `Swasthyam ${actionLabel} — Your OTP Code`;
+  const greeting = name ? `Hello ${name},` : 'Hello,';
+
+  const text = [
+    greeting,
+    '',
+    `Your 6-digit One-Time Password (OTP) for ${actionLabel.toLowerCase()} is: ${otp}`,
+    '',
+    'This OTP is valid for 10 minutes. Do not share this code with anyone.',
+    '',
+    'Regards,',
+    'Swasthyam Healthcare Team',
+  ].join('\n');
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 10px;">
+      <h2 style="color: #166534; margin-top: 0;">${actionLabel}</h2>
+      <p style="color: #374151;">${greeting}</p>
+      <p style="color: #374151;">
+        Use the 6-digit One-Time Password (OTP) below to verify your email address on <strong>Swasthyam</strong>:
+      </p>
+      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 16px; text-align: center; margin: 20px 0;">
+        <div style="font-size: 12px; color: #15803d; text-transform: uppercase; letter-spacing: 0.08em;">Email Verification OTP</div>
+        <div style="font-size: 28px; font-weight: bold; font-family: monospace; letter-spacing: 0.2em; color: #14532d; margin-top: 6px;">${otp}</div>
+      </div>
+      <p style="font-size: 13px; color: #6b7280;">
+        This code expires in 10 minutes. If you did not request this OTP, you can safely ignore this email.
+      </p>
+    </div>
+  `;
+
+  await deliverEmail({ to, subject, text, html });
 }

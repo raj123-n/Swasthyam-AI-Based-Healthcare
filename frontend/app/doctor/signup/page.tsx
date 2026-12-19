@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { createUserWithEmailAndPassword } from 'firebase/auth';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '@/app/config/firebase';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -48,6 +48,17 @@ export default function DoctorSignUpPage() {
         throw new Error('Medical license number must be at least 4 characters for verification.');
       }
 
+      // Check if email already belongs to a Patient before creating auth user
+      const patientCheckRes = await fetch(
+        `/api/patients?email=${encodeURIComponent(formData.email.trim().toLowerCase())}`,
+        { cache: 'no-store' }
+      ).catch(() => null);
+      if (patientCheckRes?.ok) {
+        throw new Error(
+          'This email is already registered as a Patient. The same user cannot register as both Patient and Doctor.'
+        );
+      }
+
       // 1. Create Firebase Auth user
       const userCredential = await createUserWithEmailAndPassword(
         auth,
@@ -55,6 +66,15 @@ export default function DoctorSignUpPage() {
         formData.password
       );
       const user = userCredential.user;
+
+      // Ensure UID is not already a Patient in Firestore
+      const existingPatientSnap = await getDoc(doc(db, 'patients', user.uid));
+      if (existingPatientSnap.exists()) {
+        await auth.signOut();
+        throw new Error(
+          'This account is registered as a Patient. The same user cannot register as both Patient and Doctor.'
+        );
+      }
 
       // 2. Register pending doctor in backend (generates confidential credential, isApproved: false)
       const backendResponse = await fetch('/api/doctors', {
@@ -118,7 +138,9 @@ export default function DoctorSignUpPage() {
     } catch (error: any) {
       console.warn('Doctor signup error:', error);
       if (error.code === 'auth/email-already-in-use') {
-        setError('An account with this email already exists.');
+        setError(
+          'This email is already registered (either as a Doctor or Patient). One account can only be used for one role.'
+        );
       } else if (error.code === 'auth/invalid-email') {
         setError('Invalid email address.');
       } else if (error.code === 'auth/weak-password') {

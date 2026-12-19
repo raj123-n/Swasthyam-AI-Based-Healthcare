@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
+import { checkUserRoleAndRegistration, type PatientRecord } from '@/lib/patientClient';
 import { withAuth } from '@/components/withAuth';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -9,18 +10,10 @@ import { LogOut, Stethoscope, Calendar, Bell, Loader2, User } from 'lucide-react
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
-interface PatientProfile {
-  name: string;
-  phone?: string;
-  email?: string;
-  village?: string;
-  age?: number | null;
-}
-
 function DashboardPage() {
   const { user, logout } = useAuth();
   const router = useRouter();
-  const [patient, setPatient] = useState<PatientProfile | null>(null);
+  const [patient, setPatient] = useState<PatientRecord | null>(null);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
@@ -29,22 +22,17 @@ function DashboardPage() {
     const verifyPatient = async () => {
       if (!user) return;
       try {
-        const params = new URLSearchParams({ uid: user.uid });
-        if (user.phoneNumber) params.set('phone', user.phoneNumber);
-        if (user.email) params.set('email', user.email);
-
-        const res = await fetch(`/api/patients?${params.toString()}`);
-        if (!res.ok) {
+        const roleCheck = await checkUserRoleAndRegistration(user.uid, user.email);
+        if (roleCheck.status !== 'registered' || roleCheck.patient.otpVerified !== true) {
           await logout();
-          if (active) router.push('/phone-login?mode=register');
+          if (active) router.push('/login');
           return;
         }
-        const data = await res.json();
         if (active) {
-          setPatient(data.patient);
+          setPatient(roleCheck.patient);
         }
       } catch (err) {
-        console.error('Failed to verify patient profile:', err);
+        console.warn('Failed to verify patient profile:', err);
       } finally {
         if (active) setChecking(false);
       }
@@ -61,7 +49,7 @@ function DashboardPage() {
       await logout();
       router.push('/login');
     } catch (error) {
-      console.error('Failed to logout:', error);
+      console.warn('Failed to logout:', error);
     }
   };
 
@@ -85,7 +73,8 @@ function DashboardPage() {
                 <span>
                   {patient.name}
                   {patient.village ? ` • ${patient.village}` : ''}
-                  {patient.phone ? ` • ${patient.phone}` : patient.email ? ` • ${patient.email}` : ''}
+                  {patient.email ? ` • ${patient.email}` : ''}
+                  {patient.phone ? ` • ${patient.phone}` : ''}
                 </span>
               </p>
             )}

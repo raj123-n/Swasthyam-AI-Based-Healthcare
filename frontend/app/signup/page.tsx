@@ -2,69 +2,123 @@
 
 import { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
+import { savePatientProfile, checkUserRoleAndRegistration } from '@/lib/patientClient';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { CheckCircle2, Loader2, Phone } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, Mail } from 'lucide-react';
 
 export default function SignUp() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [village, setVillage] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpToken, setOtpToken] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
   const [registered, setRegistered] = useState(false);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const { signUp, signInWithGoogle, logout } = useAuth();
 
-  const registerPatientInBackend = async (payload: {
-    uid: string;
-    name: string;
-    email: string;
-    village: string;
-    authMethod: 'email' | 'google';
-  }) => {
-    const res = await fetch('/api/patients', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+  const handleSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setInfo('');
 
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data?.error || 'Failed to register patient profile.');
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters long.');
+      return;
+    }
+
+    setIsSendingOtp(true);
+    try {
+      const res = await fetch('/api/otp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          name: name.trim(),
+          purpose: 'register',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.otpToken) {
+        throw new Error(data?.error || 'Failed to send OTP to your email.');
+      }
+      setOtpToken(data.otpToken);
+      setOtpSent(true);
+      setInfo(data.message || `A 6-digit OTP has been sent to ${email.trim()}.`);
+    } catch (err: any) {
+      console.warn('Send Email OTP error:', err);
+      setError(err.message || 'Failed to send OTP to your email.');
+    } finally {
+      setIsSendingOtp(false);
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleVerifyAndRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters long');
-      return;
-    }
-    setIsLoading(true);
     setError('');
+    setInfo('');
+    setIsLoading(true);
 
     try {
+      // 1. Verify Email OTP
+      const verifyRes = await fetch('/api/otp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          otp: otp.trim(),
+          otpToken,
+          purpose: 'register',
+        }),
+      });
+      const verifyData = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok || !verifyData?.verified) {
+        throw new Error(verifyData?.error || 'Invalid or expired OTP.');
+      }
+
+      // 2. Create Firebase Auth user
       const credential = await signUp(email.trim(), password);
-      await registerPatientInBackend({
+
+      // 3. Enforce single role (block if Doctor)
+      const roleCheck = await checkUserRoleAndRegistration(credential.user.uid, email.trim());
+      if (roleCheck.status === 'is-doctor') {
+        await logout();
+        throw new Error(
+          'This account is registered as a Doctor. The same user cannot register as both Doctor and Patient.'
+        );
+      }
+
+      // 4. Save Patient profile
+      await savePatientProfile({
         uid: credential.user.uid,
         name: name.trim(),
         email: email.trim().toLowerCase(),
+        phone: phone.trim() || undefined,
         village: village.trim(),
-        authMethod: 'email',
+        authMethod: 'email-otp',
+        otpVerified: true,
       });
+
       await logout();
       setRegistered(true);
     } catch (err: any) {
-      console.error('Signup error:', err);
+      console.warn('Patient signup error:', err);
+      await logout().catch(() => {});
       if (err.message?.includes('already-in-use')) {
-        setError('This email is already registered. Please try logging in instead.');
+        setError('This email is already registered. Please log in instead.');
       } else {
-        setError(err.message || 'Failed to create account. Please try again.');
+        setError(err.message || 'Failed to create patient account.');
       }
     } finally {
       setIsLoading(false);
@@ -74,22 +128,39 @@ export default function SignUp() {
   const handleGoogleSignUp = async () => {
     setIsGoogleLoading(true);
     setError('');
+    setInfo('');
 
     try {
       const result = await signInWithGoogle();
-      await registerPatientInBackend({
+      const roleCheck = await checkUserRoleAndRegistration(result.user.uid, result.user.email);
+
+      if (roleCheck.status === 'is-doctor') {
+        await logout();
+        throw new Error(
+          'This account is registered as a Doctor. The same user cannot register as both Doctor and Patient.'
+        );
+      }
+
+      if (roleCheck.status === 'registered') {
+        await logout();
+        throw new Error('This Google account is already registered as a Patient. Please log in.');
+      }
+
+      await savePatientProfile({
         uid: result.user.uid,
-        name: result.user.displayName || 'Patient',
+        name: result.user.displayName || name.trim() || 'Patient',
         email: result.user.email || '',
         village: village.trim(),
         authMethod: 'google',
+        otpVerified: false, // Will verify Email OTP on first login
       });
+
       await logout();
       setRegistered(true);
     } catch (err: any) {
-      console.error('Google signup error:', err);
+      console.warn('Google signup error:', err);
       await logout().catch(() => {});
-      setError(err.message || 'Failed to sign up with Google. Please try again.');
+      setError(err.message || 'Failed to register with Google.');
     } finally {
       setIsGoogleLoading(false);
     }
@@ -101,9 +172,11 @@ export default function SignUp() {
         <Card className="w-full max-w-md border-green-200">
           <CardHeader className="text-center">
             <CheckCircle2 className="h-12 w-12 text-green-600 mx-auto mb-2" />
-            <CardTitle className="text-2xl font-bold text-green-800">Registration Complete</CardTitle>
+            <CardTitle className="text-2xl font-bold text-green-800">
+              Patient Registration Complete
+            </CardTitle>
             <CardDescription>
-              Your patient account has been registered. You can now log in to access your Patient Page.
+              Your patient account is registered. Log in to access your Patient Page.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -122,17 +195,23 @@ export default function SignUp() {
         <CardHeader>
           <CardTitle className="text-center text-3xl font-bold">Patient Registration</CardTitle>
           <CardDescription className="text-center">
-            Register your patient account before logging in
+            First-time patients verify via Email OTP to register (separate from Doctor accounts)
           </CardDescription>
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
-            <Button asChild variant="outline" className="w-full border-green-300 text-green-700 hover:bg-green-50">
-              <Link href="/phone-login?mode=register" className="flex items-center justify-center gap-2">
-                <Phone className="h-4 w-4" />
-                Register with Phone OTP
-              </Link>
-            </Button>
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-md flex items-start gap-2 text-sm">
+                <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                <p>{error}</p>
+              </div>
+            )}
+
+            {info && !error && (
+              <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-2.5 rounded-md text-sm">
+                {info}
+              </div>
+            )}
 
             <Button
               type="button"
@@ -144,7 +223,7 @@ export default function SignUp() {
               {isGoogleLoading ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Signing up...
+                  Registering...
                 </>
               ) : (
                 <>
@@ -171,78 +250,138 @@ export default function SignUp() {
               )}
             </Button>
 
-            <div className="relative my-6">
+            <div className="relative my-5">
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-gray-300" />
               </div>
               <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-white px-2 text-gray-500">Or register with email</span>
+                <span className="bg-white px-2 text-gray-500">Or register with Email OTP</span>
               </div>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <Label htmlFor="name">Full Name</Label>
-                <Input
-                  id="name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                  className="mt-1"
-                  placeholder="Enter your full name"
-                />
-              </div>
-              <div>
-                <Label htmlFor="village">Village / City</Label>
-                <Input
-                  id="village"
-                  type="text"
-                  value={village}
-                  onChange={(e) => setVillage(e.target.value)}
-                  required
-                  className="mt-1"
-                  placeholder="Enter your village or city"
-                />
-              </div>
-              <div>
-                <Label htmlFor="email">Email address</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  className="mt-1"
-                  placeholder="Enter your email"
-                />
-              </div>
-              <div>
-                <Label htmlFor="password">Password</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  className="mt-1"
-                  placeholder="Enter your password"
-                  minLength={6}
-                />
-                <p className="text-sm text-gray-500 mt-1">Must be at least 6 characters long</p>
-              </div>
-              {error && <div className="text-red-500 text-sm">{error}</div>}
-              <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Creating account...
-                  </>
-                ) : (
-                  'Register with Email'
-                )}
-              </Button>
-            </form>
+            {!otpSent ? (
+              <form onSubmit={handleSendOtp} className="space-y-4">
+                <div>
+                  <Label htmlFor="name">Full Name</Label>
+                  <Input
+                    id="name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                    className="mt-1"
+                    placeholder="Enter your full name"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label htmlFor="village">Village / City</Label>
+                    <Input
+                      id="village"
+                      type="text"
+                      value={village}
+                      onChange={(e) => setVillage(e.target.value)}
+                      required
+                      className="mt-1"
+                      placeholder="Your village"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="phone">Phone (Optional)</Label>
+                    <Input
+                      id="phone"
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      className="mt-1"
+                      placeholder="10-digit number"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <Label htmlFor="email">Registered Email Address</Label>
+                  <Input
+                    id="email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    className="mt-1"
+                    placeholder="patient@example.com"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="password">Password</Label>
+                  <Input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    className="mt-1"
+                    placeholder="Create a password"
+                    minLength={6}
+                  />
+                  <p className="text-xs text-gray-500 mt-1">Must be at least 6 characters long</p>
+                </div>
+                <Button type="submit" className="w-full bg-green-600 hover:bg-green-700" disabled={isSendingOtp}>
+                  {isSendingOtp ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      Sending OTP to Email...
+                    </>
+                  ) : (
+                    <>
+                      <Mail className="mr-2 h-4 w-4" />
+                      Send OTP to Registered Email
+                    </>
+                  )}
+                </Button>
+              </form>
+            ) : (
+              <form onSubmit={handleVerifyAndRegister} className="space-y-4">
+                <div>
+                  <Label htmlFor="otp">Enter 6-Digit Email OTP</Label>
+                  <Input
+                    id="otp"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value)}
+                    required
+                    className="mt-1 tracking-widest text-center text-lg font-mono"
+                    placeholder="123456"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    Check the inbox for <span className="font-medium">{email}</span>
+                  </p>
+                </div>
+                <Button type="submit" className="w-full bg-green-600 hover:bg-green-700" disabled={isLoading}>
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      Verifying OTP &amp; Registering...
+                    </>
+                  ) : (
+                    'Verify Email OTP & Complete Registration'
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => {
+                    setOtpSent(false);
+                    setOtp('');
+                    setError('');
+                    setInfo('');
+                  }}
+                >
+                  Edit Details / Resend OTP
+                </Button>
+              </form>
+            )}
           </div>
         </CardContent>
         <CardFooter className="flex flex-col space-y-2">

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/backend/config/db';
 import Doctor from '@/backend/models/Doctor';
+import Patient from '@/backend/models/Patient';
 
 function generateDoctorCredential(): string {
   return `DOC-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
@@ -35,6 +36,19 @@ export async function POST(request: NextRequest) {
 
     try {
       await connectDB();
+
+      const existingPatient = await Patient.findOne({
+        $or: [{ uid }, { email }],
+      }).lean();
+      if (existingPatient) {
+        return NextResponse.json(
+          {
+            error:
+              'This email/account is registered as a Patient. The same user cannot register as both Patient and Doctor.',
+          },
+          { status: 409 }
+        );
+      }
 
       const existingByUid = await Doctor.findOne({ uid }).lean();
       if (existingByUid) {

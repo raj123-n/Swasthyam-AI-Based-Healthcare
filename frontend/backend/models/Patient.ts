@@ -21,8 +21,8 @@ const patientSchema = new mongoose.Schema(
     },
     email: {
       type: String,
+      required: true,
       unique: true,
-      sparse: true,
       lowercase: true,
       trim: true,
     },
@@ -37,8 +37,12 @@ const patientSchema = new mongoose.Schema(
     },
     authMethod: {
       type: String,
-      enum: ['phone', 'email', 'google'],
-      default: 'phone',
+      enum: ['email-otp', 'email', 'google'],
+      default: 'email-otp',
+    },
+    otpVerified: {
+      type: Boolean,
+      default: false,
     },
     isRegistered: {
       type: Boolean,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/backend/config/db';
 import Doctor from '@/backend/models/Doctor';
+import Patient from '@/backend/models/Patient';
 
 interface FirestoreDoctorFields {
   isApproved?: { booleanValue?: boolean };
@@ -34,6 +35,24 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Firebase project configuration (NEXT_PUBLIC_FIREBASE_PROJECT_ID) is missing.' },
         { status: 500 }
+      );
+    }
+
+    // Block if the same UID exists as a Patient in Firestore
+    const patientFsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/(default)/documents/patients/${encodeURIComponent(uid)}`;
+    const patientFsRes = await fetch(patientFsUrl, {
+      headers: { Authorization: `Bearer ${idToken}` },
+      cache: 'no-store',
+    });
+    if (patientFsRes.ok) {
+      return NextResponse.json(
+        {
+          error:
+            'This account is registered as a Patient. The same user cannot log in to both Patient and Doctor portals.',
+        },
+        { status: 403 }
       );
     }
 
@@ -108,9 +127,22 @@ export async function POST(request: NextRequest) {
       role: 'doctor',
     };
 
-    // Best-effort sync to MongoDB if configured/running
+    // Best-effort sync to MongoDB if configured/running (also enforce Patient exclusion)
     try {
       await connectDB();
+      const existingPatient = await Patient.findOne({
+        $or: [{ uid }, { email: doctorPayload.email }],
+      }).lean();
+      if (existingPatient) {
+        return NextResponse.json(
+          {
+            error:
+              'This email/account is registered as a Patient. The same user cannot log in to both Patient and Doctor portals.',
+          },
+          { status: 403 }
+        );
+      }
+
       await Doctor.findOneAndUpdate(
         { uid },
         { $set: doctorPayload },
