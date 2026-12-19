@@ -89,8 +89,11 @@ export default function Page() {
                 <div className="flex items-center gap-4 bg-white p-4 rounded-lg shadow-sm">
                   <div className="text-right">
                     <p className="text-sm text-gray-500">Signed in as</p>
-                    <p className="text-gray-900 font-medium">{user.email}</p>
+                    <p className="text-gray-900 font-medium">{user.email || user.phoneNumber}</p>
                   </div>
+                  <Button asChild size="sm" className="bg-green-600 hover:bg-green-700">
+                    <Link href="/dashboard">Patient Page</Link>
+                  </Button>
                   <Button
                     variant="outline"
                     onClick={handleLogout}

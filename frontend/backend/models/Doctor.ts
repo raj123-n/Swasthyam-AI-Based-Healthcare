@@ -23,11 +23,23 @@ const doctorSchema = new mongoose.Schema(
     licenseNumber: {
       type: String,
       required: true,
+      unique: true,
       trim: true,
     },
     specialization: {
       type: String,
       default: null,
+    },
+    verificationCredential: {
+      type: String,
+      required: true,
+      unique: true,
+      uppercase: true,
+      trim: true,
+    },
+    isVerified: {
+      type: Boolean,
+      default: true,
     },
     isApproved: {
       type: Boolean,

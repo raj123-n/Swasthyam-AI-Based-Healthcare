@@ -38,6 +38,7 @@ export default function DoctorDashboard() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'pending' | 'confirmed' | 'completed' | 'cancelled'>('all');
+  const [doctorProfile, setDoctorProfile] = useState<{ name?: string; verificationCredential?: string } | null>(null);
   const router = useRouter();
 
   useEffect(() => {
@@ -51,6 +52,27 @@ export default function DoctorDashboard() {
       if (!user) {
         router.push('/doctor/login');
       } else {
+        try {
+          const docRes = await fetch(`/api/doctors?uid=${encodeURIComponent(user.uid)}`);
+          if (!docRes.ok) {
+            await auth.signOut();
+            router.push('/doctor/login');
+            return;
+          }
+          const docData = await docRes.json();
+          if (docData.isVerified === false || docData.role !== 'doctor') {
+            await auth.signOut();
+            router.push('/doctor/login');
+            return;
+          }
+          setDoctorProfile(docData);
+        } catch (verifyErr) {
+          console.error('Error verifying doctor session:', verifyErr);
+          await auth.signOut();
+          router.push('/doctor/login');
+          return;
+        }
+
         // Check API health before fetching appointments
         const isApiHealthy = await checkApiHealth();
         if (!isApiHealthy) {
@@ -180,8 +202,13 @@ export default function DoctorDashboard() {
       <nav className="bg-white shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between h-16">
-            <div className="flex items-center">
+            <div className="flex items-center gap-3">
               <h1 className="text-xl font-semibold text-gray-900">Doctor Dashboard</h1>
+              {doctorProfile?.verificationCredential && (
+                <span className="text-xs font-mono bg-green-100 text-green-800 px-2.5 py-1 rounded-full">
+                  Verified: {doctorProfile.verificationCredential}
+                </span>
+              )}
             </div>
             <div className="flex items-center space-x-4">
               <Button variant="ghost" onClick={handleLogout}>

@@ -2,9 +2,8 @@
 
 import { useState } from 'react';
 import { signInWithEmailAndPassword } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
-import { auth, db } from '@/app/config/firebase';
+import { auth } from '@/app/config/firebase';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
@@ -14,6 +13,7 @@ import { AlertCircle } from 'lucide-react';
 export default function DoctorLoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [credentialId, setCredentialId] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const router = useRouter();
@@ -30,44 +30,32 @@ export default function DoctorLoginPage() {
         );
       }
 
-      const userCredential = await signInWithEmailAndPassword(auth, email, password);
+      if (!credentialId.trim()) {
+        throw new Error('Please enter your backend-verified Doctor Credential ID.');
+      }
+
+      // 1. Authenticate with Firebase Auth
+      const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
       const user = userCredential.user;
 
-      let doctorData: { isApproved?: boolean; role?: string } | null = null;
+      // 2. Verify doctor account & credential ID with backend
+      const verifyResponse = await fetch('/api/doctors/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid: user.uid,
+          email: user.email,
+          credentialId: credentialId.trim().toUpperCase(),
+        }),
+      });
 
-      // Check Firestore first, then fall back to /api/doctors
-      try {
-        if (db) {
-          const doctorRef = doc(db, 'doctors', user.uid);
-          const doctorDoc = await getDoc(doctorRef);
-          if (doctorDoc.exists()) {
-            doctorData = doctorDoc.data() as { isApproved?: boolean; role?: string };
-          }
-        }
-      } catch (firestoreError) {
-        console.warn('Firestore doctor read failed, checking /api/doctors:', firestoreError);
-      }
+      const verifyData = await verifyResponse.json().catch(() => ({}));
 
-      if (!doctorData) {
-        const res = await fetch(`/api/doctors?uid=${encodeURIComponent(user.uid)}`);
-        if (res.ok) {
-          doctorData = await res.json();
-        }
-      }
-
-      if (!doctorData) {
+      if (!verifyResponse.ok || !verifyData?.verified) {
         await auth.signOut();
-        throw new Error('No doctor account found with these credentials.');
-      }
-
-      if (doctorData.isApproved === false) {
-        await auth.signOut();
-        throw new Error('Your account is pending approval. Please wait for admin verification.');
-      }
-
-      if (doctorData.role !== 'doctor') {
-        await auth.signOut();
-        throw new Error('Unauthorized access. This portal is for doctors only.');
+        throw new Error(
+          verifyData?.error || 'Backend credential verification failed. Please check your Doctor Credential ID.'
+        );
       }
 
       router.push('/doctor/dashboard');
@@ -80,8 +68,6 @@ export default function DoctorLoginPage() {
         setError('Invalid email or password');
       } else if (error.code === 'auth/too-many-requests') {
         setError('Too many failed attempts. Please try again later.');
-      } else if (error.code === 'permission-denied') {
-        setError('Access denied. Please contact support.');
       } else {
         setError(error.message || 'Failed to login');
       }
@@ -96,7 +82,7 @@ export default function DoctorLoginPage() {
         <CardHeader>
           <CardTitle className="text-2xl font-bold text-center">Doctor Login</CardTitle>
           <CardDescription className="text-center">
-            Enter your credentials to access your account
+            Sign in with your verified Doctor Credential ID issued during registration
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -107,7 +93,7 @@ export default function DoctorLoginPage() {
                 <p className="text-sm">{error}</p>
               </div>
             )}
-            
+
             <div className="space-y-2">
               <label htmlFor="email" className="block text-sm font-medium text-gray-700">
                 Email
@@ -138,20 +124,34 @@ export default function DoctorLoginPage() {
               />
             </div>
 
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={isLoading}
-            >
-              {isLoading ? 'Signing in...' : 'Sign in'}
+            <div className="space-y-2">
+              <label htmlFor="credentialId" className="block text-sm font-medium text-gray-700">
+                Verified Doctor Credential ID
+              </label>
+              <Input
+                id="credentialId"
+                type="text"
+                value={credentialId}
+                onChange={(e) => setCredentialId(e.target.value)}
+                required
+                className="block w-full uppercase font-mono"
+                placeholder="DOC-XXXXXXXX"
+              />
+              <p className="text-xs text-gray-500">
+                Issued and verified by the backend when you first registered
+              </p>
+            </div>
+
+            <Button type="submit" className="w-full" disabled={isLoading}>
+              {isLoading ? 'Verifying & Signing in...' : 'Sign in'}
             </Button>
           </form>
         </CardContent>
         <CardFooter className="justify-center">
           <p className="text-sm text-gray-600">
-            Don't have an account?{' '}
+            First time here?{' '}
             <Link href="/doctor/signup" className="font-medium text-indigo-600 hover:text-indigo-500">
-              Sign up
+              Register & verify account
             </Link>
           </p>
         </CardFooter>

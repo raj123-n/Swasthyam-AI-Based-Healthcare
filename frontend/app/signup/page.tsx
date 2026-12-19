@@ -2,24 +2,42 @@
 
 import { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { withAuth } from '@/components/withAuth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { Loader2 } from 'lucide-react';
+import { CheckCircle2, Loader2, Phone } from 'lucide-react';
 
-function SignUp() {
+export default function SignUp() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [village, setVillage] = useState('');
   const [error, setError] = useState('');
+  const [registered, setRegistered] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
-  const router = useRouter();
-  const { signUp, signInWithGoogle } = useAuth();
+  const { signUp, signInWithGoogle, logout } = useAuth();
+
+  const registerPatientInBackend = async (payload: {
+    uid: string;
+    name: string;
+    email: string;
+    village: string;
+    authMethod: 'email' | 'google';
+  }) => {
+    const res = await fetch('/api/patients', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || 'Failed to register patient profile.');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,30 +49,19 @@ function SignUp() {
     setError('');
 
     try {
-      await signUp(email, password);
-      // Create user profile in external backend if configured
-      const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL;
-      if (apiBaseUrl) {
-        try {
-          await fetch(`${apiBaseUrl.replace(/\/$/, '')}/api/users`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              name,
-              email,
-              createdAt: new Date(),
-            }),
-          });
-        } catch (syncError) {
-          console.warn('User profile sync skipped:', syncError);
-        }
-      }
-      router.push('/'); // Redirect to main page after successful signup
+      const credential = await signUp(email.trim(), password);
+      await registerPatientInBackend({
+        uid: credential.user.uid,
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        village: village.trim(),
+        authMethod: 'email',
+      });
+      await logout();
+      setRegistered(true);
     } catch (err: any) {
       console.error('Signup error:', err);
-      if (err.message.includes('already-in-use')) {
+      if (err.message?.includes('already-in-use')) {
         setError('This email is already registered. Please try logging in instead.');
       } else {
         setError(err.message || 'Failed to create account. Please try again.');
@@ -70,43 +77,63 @@ function SignUp() {
 
     try {
       const result = await signInWithGoogle();
-      // Create user profile in external backend if configured
-      const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL;
-      if (apiBaseUrl) {
-        try {
-          await fetch(`${apiBaseUrl.replace(/\/$/, '')}/api/users`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              name: result.user.displayName || '',
-              email: result.user.email,
-              createdAt: new Date(),
-            }),
-          });
-        } catch (syncError) {
-          console.warn('User profile sync skipped:', syncError);
-        }
-      }
-      router.push('/');
+      await registerPatientInBackend({
+        uid: result.user.uid,
+        name: result.user.displayName || 'Patient',
+        email: result.user.email || '',
+        village: village.trim(),
+        authMethod: 'google',
+      });
+      await logout();
+      setRegistered(true);
     } catch (err: any) {
       console.error('Google signup error:', err);
+      await logout().catch(() => {});
       setError(err.message || 'Failed to sign up with Google. Please try again.');
     } finally {
       setIsGoogleLoading(false);
     }
   };
 
+  if (registered) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
+        <Card className="w-full max-w-md border-green-200">
+          <CardHeader className="text-center">
+            <CheckCircle2 className="h-12 w-12 text-green-600 mx-auto mb-2" />
+            <CardTitle className="text-2xl font-bold text-green-800">Registration Complete</CardTitle>
+            <CardDescription>
+              Your patient account has been registered. You can now log in to access your Patient Page.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild className="w-full bg-green-600 hover:bg-green-700">
+              <Link href="/login">Go to Patient Login</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle className="text-center text-3xl font-bold">Create Account</CardTitle>
-          <CardDescription className="text-center">Sign up for a new account</CardDescription>
+          <CardTitle className="text-center text-3xl font-bold">Patient Registration</CardTitle>
+          <CardDescription className="text-center">
+            Register your patient account before logging in
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="space-y-6">
+          <div className="space-y-4">
+            <Button asChild variant="outline" className="w-full border-green-300 text-green-700 hover:bg-green-50">
+              <Link href="/phone-login?mode=register" className="flex items-center justify-center gap-2">
+                <Phone className="h-4 w-4" />
+                Register with Phone OTP
+              </Link>
+            </Button>
+
             <Button
               type="button"
               variant="outline"
@@ -144,12 +171,12 @@ function SignUp() {
               )}
             </Button>
 
-            <div className="relative my-8">
+            <div className="relative my-6">
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-gray-300" />
               </div>
               <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-white px-2 text-gray-500">Or continue with email</span>
+                <span className="bg-white px-2 text-gray-500">Or register with email</span>
               </div>
             </div>
 
@@ -164,6 +191,18 @@ function SignUp() {
                   required
                   className="mt-1"
                   placeholder="Enter your full name"
+                />
+              </div>
+              <div>
+                <Label htmlFor="village">Village / City</Label>
+                <Input
+                  id="village"
+                  type="text"
+                  value={village}
+                  onChange={(e) => setVillage(e.target.value)}
+                  required
+                  className="mt-1"
+                  placeholder="Enter your village or city"
                 />
               </div>
               <div>
@@ -190,38 +229,25 @@ function SignUp() {
                   placeholder="Enter your password"
                   minLength={6}
                 />
-                <p className="text-sm text-gray-500 mt-1">
-                  Must be at least 6 characters long
-                </p>
+                <p className="text-sm text-gray-500 mt-1">Must be at least 6 characters long</p>
               </div>
-              {error && (
-                <div className="text-red-500 text-sm">{error}</div>
-              )}
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={isLoading}
-              >
+              {error && <div className="text-red-500 text-sm">{error}</div>}
+              <Button type="submit" className="w-full" disabled={isLoading}>
                 {isLoading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                     Creating account...
                   </>
                 ) : (
-                  'Sign up with Email'
+                  'Register with Email'
                 )}
               </Button>
             </form>
           </div>
         </CardContent>
-        <CardFooter className="flex flex-col space-y-4">
-          <div className="text-center text-sm">
-            <Link href="/phone-login" className="font-medium text-green-600 hover:text-green-500">
-              Sign up with Phone Number
-            </Link>
-          </div>
+        <CardFooter className="flex flex-col space-y-2">
           <div className="text-center text-sm text-gray-600">
-            Already have an account?{' '}
+            Already registered?{' '}
             <Link href="/login" className="font-medium text-green-600 hover:text-green-500">
               Sign in
             </Link>
@@ -231,5 +257,3 @@ function SignUp() {
     </div>
   );
 }
-
-export default withAuth(SignUp, { requireAuth: false });

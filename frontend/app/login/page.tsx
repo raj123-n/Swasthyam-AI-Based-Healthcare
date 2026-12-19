@@ -4,21 +4,27 @@ import { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { withAuth } from '@/components/withAuth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Phone } from 'lucide-react';
 
-function Login() {
+export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const router = useRouter();
-  const { signIn, signInWithGoogle } = useAuth();
+  const { signIn, signInWithGoogle, logout } = useAuth();
+
+  const verifyPatientRegistered = async (uid: string, userEmail?: string | null) => {
+    const params = new URLSearchParams({ uid });
+    if (userEmail) params.set('email', userEmail);
+    const res = await fetch(`/api/patients?${params.toString()}`);
+    return res.ok;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,11 +32,22 @@ function Login() {
     setError('');
 
     try {
-      await signIn(email, password);
-      router.push('/'); // Redirect to main page after successful login
+      const credential = await signIn(email.trim(), password);
+      const isRegistered = await verifyPatientRegistered(credential.user.uid, credential.user.email);
+      if (!isRegistered) {
+        await logout();
+        setError('This account is not registered as a patient yet. Please register first.');
+        return;
+      }
+      router.push('/dashboard');
     } catch (err: any) {
       console.error('Login error:', err);
-      setError(err.message || 'Failed to login. Please try again.');
+      const code = err?.code || '';
+      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+        setError('Invalid email or password.');
+      } else {
+        setError(err.message || 'Failed to login. Please try again.');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -41,8 +58,14 @@ function Login() {
     setError('');
 
     try {
-      await signInWithGoogle();
-      router.push('/');
+      const credential = await signInWithGoogle();
+      const isRegistered = await verifyPatientRegistered(credential.user.uid, credential.user.email);
+      if (!isRegistered) {
+        await logout();
+        setError('This Google account is not registered as a patient yet. Please register on Sign Up first.');
+        return;
+      }
+      router.push('/dashboard');
     } catch (err: any) {
       console.error('Google login error:', err);
       setError(err.message || 'Failed to login with Google. Please try again.');
@@ -55,11 +78,20 @@ function Login() {
     <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle className="text-center text-3xl font-bold">Welcome Back</CardTitle>
-          <CardDescription className="text-center">Sign in to your account</CardDescription>
+          <CardTitle className="text-center text-3xl font-bold">Patient Login</CardTitle>
+          <CardDescription className="text-center">
+            Sign in to access your Patient Page (registration required for first-time users)
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="space-y-6">
+          <div className="space-y-4">
+            <Button asChild variant="outline" className="w-full border-green-300 text-green-700 hover:bg-green-50">
+              <Link href="/phone-login?mode=login" className="flex items-center justify-center gap-2">
+                <Phone className="h-4 w-4" />
+                Sign in with Phone OTP
+              </Link>
+            </Button>
+
             <Button
               type="button"
               variant="outline"
@@ -97,7 +129,7 @@ function Login() {
               )}
             </Button>
 
-            <div className="relative my-8">
+            <div className="relative my-6">
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-gray-300" />
               </div>
@@ -131,14 +163,8 @@ function Login() {
                   placeholder="Enter your password"
                 />
               </div>
-              {error && (
-                <div className="text-red-500 text-sm">{error}</div>
-              )}
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={isLoading}
-              >
+              {error && <div className="text-red-500 text-sm">{error}</div>}
+              <Button type="submit" className="w-full" disabled={isLoading}>
                 {isLoading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -152,13 +178,12 @@ function Login() {
           </div>
         </CardContent>
         <CardFooter className="flex flex-col space-y-4">
-          <div className="text-center text-sm">
-            <Link href="/phone-login" className="font-medium text-green-600 hover:text-green-500">
-              Sign in with Phone Number
-            </Link>
-          </div>
           <div className="text-center text-sm text-gray-600">
-            Don't have an account?{' '}
+            First time here?{' '}
+            <Link href="/phone-login?mode=register" className="font-medium text-green-600 hover:text-green-500">
+              Register with Phone OTP
+            </Link>{' '}
+            or{' '}
             <Link href="/signup" className="font-medium text-green-600 hover:text-green-500">
               Sign up
             </Link>
@@ -168,5 +193,3 @@ function Login() {
     </div>
   );
 }
-
-export default withAuth(Login, { requireAuth: false });

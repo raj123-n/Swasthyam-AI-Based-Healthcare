@@ -2,7 +2,6 @@
 
 import { createContext, useContext, useEffect, useState } from 'react';
 import {
-  Auth,
   User,
   UserCredential,
   createUserWithEmailAndPassword,
@@ -13,20 +12,26 @@ import {
   signOut,
   GoogleAuthProvider,
   RecaptchaVerifier,
-  ConfirmationResult,
   PhoneAuthProvider,
   signInWithCredential,
 } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 
+function formatPhoneNumber(phone: string): string {
+  const cleaned = phone.replace(/[\s()-]/g, '');
+  if (cleaned.startsWith('+')) return cleaned;
+  if (/^\d{10}$/.test(cleaned)) return `+91${cleaned}`;
+  return `+${cleaned}`;
+}
+
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string) => Promise<void>;
+  signIn: (email: string, password: string) => Promise<UserCredential>;
+  signUp: (email: string, password: string) => Promise<UserCredential>;
   signInWithGoogle: () => Promise<UserCredential>;
   startPhoneSignIn: (phoneNumber: string) => Promise<string>;
-  confirmPhoneSignIn: (verificationId: string, code: string) => Promise<void>;
+  confirmPhoneSignIn: (verificationId: string, code: string) => Promise<User>;
   logout: () => Promise<void>;
 }
 
@@ -50,25 +55,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, []);
 
-  const signIn = async (email: string, password: string) => {
+  const signIn = async (email: string, password: string): Promise<UserCredential> => {
     if (!auth) {
       throw new Error('Firebase is not configured. Check NEXT_PUBLIC_FIREBASE_* environment variables.');
     }
     try {
       const result = await signInWithEmailAndPassword(auth, email, password);
       setUser(result.user);
+      return result;
     } catch (error: any) {
-      throw new Error(error.message);
+      throw error;
     }
   };
 
-  const signUp = async (email: string, password: string) => {
+  const signUp = async (email: string, password: string): Promise<UserCredential> => {
     if (!auth) {
       throw new Error('Firebase is not configured. Check NEXT_PUBLIC_FIREBASE_* environment variables.');
     }
     try {
       const result = await createUserWithEmailAndPassword(auth, email, password);
       setUser(result.user);
+      return result;
     } catch (error: any) {
       if (error.code === 'auth/email-already-in-use') {
         throw new Error('This email is already registered. Please try logging in instead.');
@@ -96,33 +103,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error('Firebase is not configured. Check NEXT_PUBLIC_FIREBASE_* environment variables.');
     }
     try {
-      if (!window.recaptchaVerifier) {
-        window.recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
-          size: 'invisible',
-        });
+      if (window.recaptchaVerifier) {
+        try {
+          window.recaptchaVerifier.clear();
+        } catch {
+          // ignore stale verifier cleanup
+        }
+        window.recaptchaVerifier = null;
       }
-      const verifier = window.recaptchaVerifier;
-      const confirmationResult = await signInWithPhoneNumber(auth, phoneNumber, verifier);
+
+      const verifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
+        size: 'invisible',
+      });
+      window.recaptchaVerifier = verifier;
+
+      const formattedPhone = formatPhoneNumber(phoneNumber);
+      const confirmationResult = await signInWithPhoneNumber(auth, formattedPhone, verifier);
       return confirmationResult.verificationId;
     } catch (error: any) {
       if (window.recaptchaVerifier) {
-        window.recaptchaVerifier.clear();
+        try {
+          window.recaptchaVerifier.clear();
+        } catch {
+          // ignore
+        }
         window.recaptchaVerifier = null;
       }
-      throw new Error(error.message);
+      throw error;
     }
   };
 
-  const confirmPhoneSignIn = async (verificationId: string, code: string): Promise<void> => {
+  const confirmPhoneSignIn = async (verificationId: string, code: string): Promise<User> => {
     if (!auth) {
       throw new Error('Firebase is not configured. Check NEXT_PUBLIC_FIREBASE_* environment variables.');
     }
     try {
-      const credential = PhoneAuthProvider.credential(verificationId, code);
+      const credential = PhoneAuthProvider.credential(verificationId, code.trim());
       const result = await signInWithCredential(auth, credential);
       setUser(result.user);
+      return result.user;
     } catch (error: any) {
-      throw new Error(error.message);
+      throw error;
     }
   };
 
@@ -140,16 +161,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{
-      user,
-      loading,
-      signIn,
-      signUp,
-      signInWithGoogle,
-      startPhoneSignIn,
-      confirmPhoneSignIn,
-      logout,
-    }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        signIn,
+        signUp,
+        signInWithGoogle,
+        startPhoneSignIn,
+        confirmPhoneSignIn,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

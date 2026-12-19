@@ -1,16 +1,60 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { withAuth } from '@/components/withAuth';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { LogOut, User, Calendar, FileText } from 'lucide-react';
+import { LogOut, Stethoscope, Calendar, Bell, Loader2, User } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+
+interface PatientProfile {
+  name: string;
+  phone?: string;
+  email?: string;
+  village?: string;
+  age?: number | null;
+}
 
 function DashboardPage() {
   const { user, logout } = useAuth();
   const router = useRouter();
+  const [patient, setPatient] = useState<PatientProfile | null>(null);
+  const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+
+    const verifyPatient = async () => {
+      if (!user) return;
+      try {
+        const params = new URLSearchParams({ uid: user.uid });
+        if (user.phoneNumber) params.set('phone', user.phoneNumber);
+        if (user.email) params.set('email', user.email);
+
+        const res = await fetch(`/api/patients?${params.toString()}`);
+        if (!res.ok) {
+          await logout();
+          if (active) router.push('/phone-login?mode=register');
+          return;
+        }
+        const data = await res.json();
+        if (active) {
+          setPatient(data.patient);
+        }
+      } catch (err) {
+        console.error('Failed to verify patient profile:', err);
+      } finally {
+        if (active) setChecking(false);
+      }
+    };
+
+    verifyPatient();
+    return () => {
+      active = false;
+    };
+  }, [user, logout, router]);
 
   const handleLogout = async () => {
     try {
@@ -21,18 +65,36 @@ function DashboardPage() {
     }
   };
 
+  if (checking) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-green-600" />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
-        <div className="flex justify-between items-center mb-8">
-          <h1 className="text-3xl font-bold text-gray-900">Dashboard</h1>
-          <div className="flex items-center gap-4">
-            <span className="text-gray-600">Welcome, {user?.email}</span>
-            <Button
-              variant="outline"
-              onClick={handleLogout}
-              className="flex items-center gap-2"
-            >
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-8">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900">Patient Page</h1>
+            {patient && (
+              <p className="text-sm text-gray-600 mt-1 flex items-center gap-2">
+                <User className="h-4 w-4 text-green-600" />
+                <span>
+                  {patient.name}
+                  {patient.village ? ` • ${patient.village}` : ''}
+                  {patient.phone ? ` • ${patient.phone}` : patient.email ? ` • ${patient.email}` : ''}
+                </span>
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            <Button asChild variant="outline">
+              <Link href="/">Home</Link>
+            </Button>
+            <Button variant="outline" onClick={handleLogout} className="flex items-center gap-2">
               <LogOut className="h-4 w-4" />
               Logout
             </Button>
@@ -43,14 +105,14 @@ function DashboardPage() {
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <User className="h-5 w-5 text-green-600" />
-                Profile
+                <Stethoscope className="h-5 w-5 text-green-600" />
+                Symptom Checker
               </CardTitle>
-              <CardDescription>View and manage your profile</CardDescription>
+              <CardDescription>Analyze your symptoms and see recommended doctors</CardDescription>
             </CardHeader>
             <CardContent>
-              <Button asChild variant="link" className="p-0">
-                <Link href="/profile">View Profile</Link>
+              <Button asChild variant="link" className="p-0 text-green-700">
+                <Link href="/symptoms">Check Symptoms</Link>
               </Button>
             </CardContent>
           </Card>
@@ -61,10 +123,10 @@ function DashboardPage() {
                 <Calendar className="h-5 w-5 text-green-600" />
                 Appointments
               </CardTitle>
-              <CardDescription>Manage your appointments</CardDescription>
+              <CardDescription>Book and track your doctor appointments</CardDescription>
             </CardHeader>
             <CardContent>
-              <Button asChild variant="link" className="p-0">
+              <Button asChild variant="link" className="p-0 text-green-700">
                 <Link href="/appointments">View Appointments</Link>
               </Button>
             </CardContent>
@@ -73,14 +135,14 @@ function DashboardPage() {
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-green-600" />
-                Medical Records
+                <Bell className="h-5 w-5 text-green-600" />
+                Health Awareness
               </CardTitle>
-              <CardDescription>Access your medical records</CardDescription>
+              <CardDescription>Browse daily health tips and local camps</CardDescription>
             </CardHeader>
             <CardContent>
-              <Button asChild variant="link" className="p-0">
-                <Link href="/records">View Records</Link>
+              <Button asChild variant="link" className="p-0 text-green-700">
+                <Link href="/awareness">View Health Tips</Link>
               </Button>
             </CardContent>
           </Card>
