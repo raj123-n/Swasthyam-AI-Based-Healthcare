@@ -9,7 +9,6 @@ function generateDoctorCredential(): string {
 
 export async function POST(request: NextRequest) {
   try {
-    await connectDB();
     const data = await request.json();
 
     const uid = String(data?.uid || '').trim();
@@ -32,53 +31,73 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const existingByUid = await Doctor.findOne({ uid }).lean();
-    if (existingByUid) {
-      return NextResponse.json(
-        { error: 'This doctor account is already registered and pending/awaiting verification.' },
-        { status: 409 }
-      );
-    }
-
-    const duplicate = await Doctor.findOne({
-      $or: [{ email }, { licenseNumber }],
-    }).lean();
-
-    if (duplicate) {
-      return NextResponse.json(
-        { error: 'A doctor account with this email or medical license number already exists.' },
-        { status: 409 }
-      );
-    }
-
     const verificationCredential = generateDoctorCredential();
 
-    const doctor = await Doctor.create({
-      uid,
-      email,
-      name,
-      licenseNumber,
-      specialization,
-      verificationCredential,
-      isVerified: false,
-      isApproved: false,
-      role: 'doctor',
-    });
+    try {
+      await connectDB();
 
-    return NextResponse.json(
-      {
-        uid: doctor.uid,
-        email: doctor.email,
-        name: doctor.name,
-        licenseNumber: doctor.licenseNumber,
-        specialization: doctor.specialization,
-        verificationCredential: doctor.verificationCredential,
-        isVerified: doctor.isVerified,
-        isApproved: doctor.isApproved,
-        role: doctor.role,
-      },
-      { status: 201 }
-    );
+      const existingByUid = await Doctor.findOne({ uid }).lean();
+      if (existingByUid) {
+        return NextResponse.json(
+          { error: 'This doctor account is already registered and awaiting verification.' },
+          { status: 409 }
+        );
+      }
+
+      const duplicate = await Doctor.findOne({
+        $or: [{ email }, { licenseNumber }],
+      }).lean();
+
+      if (duplicate) {
+        return NextResponse.json(
+          { error: 'A doctor account with this email or medical license number already exists.' },
+          { status: 409 }
+        );
+      }
+
+      const doctor = await Doctor.create({
+        uid,
+        email,
+        name,
+        licenseNumber,
+        specialization,
+        verificationCredential,
+        isVerified: false,
+        isApproved: false,
+        role: 'doctor',
+      });
+
+      return NextResponse.json(
+        {
+          uid: doctor.uid,
+          email: doctor.email,
+          name: doctor.name,
+          licenseNumber: doctor.licenseNumber,
+          specialization: doctor.specialization,
+          verificationCredential: doctor.verificationCredential,
+          isVerified: doctor.isVerified,
+          isApproved: doctor.isApproved,
+          role: doctor.role,
+        },
+        { status: 201 }
+      );
+    } catch (dbError) {
+      console.warn('MongoDB unavailable during doctor signup, proceeding with Firestore:', dbError);
+      return NextResponse.json(
+        {
+          uid,
+          email,
+          name,
+          licenseNumber,
+          specialization,
+          verificationCredential,
+          isVerified: false,
+          isApproved: false,
+          role: 'doctor',
+        },
+        { status: 201 }
+      );
+    }
   } catch (error) {
     console.error('Doctor POST Error:', error);
     const message = error instanceof Error ? error.message : 'Failed to register doctor';
@@ -147,7 +166,7 @@ export async function DELETE(request: NextRequest) {
     await Doctor.deleteOne({ uid, isApproved: false });
     return NextResponse.json({ deleted: true });
   } catch (error) {
-    console.error('Doctor DELETE Error:', error);
-    return NextResponse.json({ error: 'Failed to clean up pending doctor' }, { status: 500 });
+    console.warn('Doctor DELETE cleanup skipped:', error);
+    return NextResponse.json({ deleted: false });
   }
 }

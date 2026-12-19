@@ -68,19 +68,10 @@ export default function DoctorDashboard() {
             return;
           }
 
-          const docRes = await fetch(`/api/doctors?uid=${encodeURIComponent(user.uid)}`);
-          if (!docRes.ok) {
-            await auth.signOut();
-            router.push('/doctor/login');
-            return;
-          }
-          const docData = await docRes.json();
-          if (docData.isApproved !== true || docData.role !== 'doctor') {
-            await auth.signOut();
-            router.push('/doctor/login');
-            return;
-          }
-          setDoctorProfile(docData);
+          setDoctorProfile({
+            name: fsData.name,
+            verificationCredential: fsData.verificationCredential,
+          });
         } catch (verifyErr) {
           console.error('Error verifying doctor session:', verifyErr);
           await auth.signOut();

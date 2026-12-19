@@ -78,7 +78,8 @@ export default function DoctorSignUpPage() {
           // ignore cleanup errors
         }
         throw new Error(
-          backendData?.error || 'Backend registration failed. Please check your details and try again.'
+          backendData?.error ||
+            `Backend registration failed (HTTP ${backendResponse.status}). Please check your details and try again.`
         );
       }
 
@@ -97,7 +98,7 @@ export default function DoctorSignUpPage() {
           role: 'doctor',
         });
       } catch (firestoreError: any) {
-        console.error('Firestore Error:', firestoreError);
+        console.warn('Firestore Error:', firestoreError);
         await fetch(`/api/doctors?uid=${encodeURIComponent(user.uid)}`, { method: 'DELETE' }).catch(() => {});
         try {
           await user.delete();
@@ -115,7 +116,7 @@ export default function DoctorSignUpPage() {
       await auth.signOut();
       setSubmitted(true);
     } catch (error: any) {
-      console.error('Signup Error:', error);
+      console.warn('Doctor signup error:', error);
       if (error.code === 'auth/email-already-in-use') {
         setError('An account with this email already exists.');
       } else if (error.code === 'auth/invalid-email') {

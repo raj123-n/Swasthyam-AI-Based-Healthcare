@@ -15,7 +15,6 @@ interface FirestoreDoctorFields {
 
 export async function POST(request: NextRequest) {
   try {
-    await connectDB();
     const data = await request.json();
 
     const uid = String(data?.uid || '').trim();
@@ -87,12 +86,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const dbDoctor = await Doctor.findOne({ uid }).lean() as {
-      verificationCredential?: string;
-    } | null;
-
-    const expectedCredential = (fsCredential || dbDoctor?.verificationCredential || '').toUpperCase();
-    if (!expectedCredential || expectedCredential !== credentialId) {
+    if (!fsCredential || fsCredential !== credentialId) {
       return NextResponse.json(
         {
           error:
@@ -102,28 +96,33 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Sync Firebase approval status into MongoDB
-    const syncedDoctor = await Doctor.findOneAndUpdate(
-      { uid },
-      {
-        $set: {
-          uid,
-          email: (fields.email?.stringValue || email).toLowerCase(),
-          name: fields.name?.stringValue || 'Doctor',
-          licenseNumber: fields.licenseNumber?.stringValue || 'VERIFIED',
-          specialization: fields.specialization?.stringValue || null,
-          verificationCredential: expectedCredential,
-          isApproved: true,
-          isVerified: true,
-          role: 'doctor',
-        },
-      },
-      { upsert: true, new: true }
-    ).lean();
+    const doctorPayload = {
+      uid,
+      email: (fields.email?.stringValue || email).toLowerCase(),
+      name: fields.name?.stringValue || 'Doctor',
+      licenseNumber: fields.licenseNumber?.stringValue || 'VERIFIED',
+      specialization: fields.specialization?.stringValue || null,
+      verificationCredential: fsCredential,
+      isApproved: true,
+      isVerified: true,
+      role: 'doctor',
+    };
+
+    // Best-effort sync to MongoDB if configured/running
+    try {
+      await connectDB();
+      await Doctor.findOneAndUpdate(
+        { uid },
+        { $set: doctorPayload },
+        { upsert: true, new: true }
+      ).lean();
+    } catch (dbError) {
+      console.warn('MongoDB sync skipped during doctor verify:', dbError);
+    }
 
     return NextResponse.json({
       verified: true,
-      doctor: syncedDoctor,
+      doctor: doctorPayload,
     });
   } catch (error) {
     console.error('Doctor Verify Error:', error);
