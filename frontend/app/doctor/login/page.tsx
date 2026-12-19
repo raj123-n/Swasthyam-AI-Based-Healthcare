@@ -17,6 +17,7 @@ export default function DoctorLoginPage() {
   const [credentialId, setCredentialId] = useState('');
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
+  const [previewUrl, setPreviewUrl] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const router = useRouter();
@@ -38,6 +39,7 @@ export default function DoctorLoginPage() {
   const handleSendCredentialEmail = async () => {
     setError('');
     setInfoMessage('');
+    setPreviewUrl('');
 
     if (!email.trim() || !password) {
       setError('Enter your registered email and password first so we can verify your identity and email your approved credential.');
@@ -75,6 +77,9 @@ export default function DoctorLoginPage() {
       setInfoMessage(
         data?.message || `Your approved Doctor Credential ID has been sent to ${email.trim()}.`
       );
+      if (data?.previewUrl) {
+        setPreviewUrl(data.previewUrl);
+      }
     } catch (err: any) {
       console.warn('Send credential email warning:', err);
       setError(mapAuthError(err));
@@ -88,6 +93,7 @@ export default function DoctorLoginPage() {
     setIsLoading(true);
     setError('');
     setInfoMessage('');
+    setPreviewUrl('');
 
     try {
       if (!auth) {
@@ -174,7 +180,19 @@ export default function DoctorLoginPage() {
             {infoMessage && (
               <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-md flex items-start gap-2">
                 <CheckCircle2 size={16} className="mt-0.5 flex-shrink-0 text-green-600" />
-                <p className="text-sm">{infoMessage}</p>
+                <div className="text-sm space-y-1">
+                  <p>{infoMessage}</p>
+                  {previewUrl && (
+                    <a
+                      href={previewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block font-semibold underline text-green-900"
+                    >
+                      Open Test Email Preview
+                    </a>
+                  )}
+                </div>
               </div>
             )}
 

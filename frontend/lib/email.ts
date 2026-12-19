@@ -14,6 +14,10 @@ interface SendPatientOtpParams {
   purpose?: 'register' | 'login';
 }
 
+export interface EmailDeliveryResult {
+  previewUrl?: string;
+}
+
 export class EmailConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -31,7 +35,7 @@ async function deliverEmail({
   subject: string;
   text: string;
   html: string;
-}): Promise<void> {
+}): Promise<EmailDeliveryResult> {
   const resendApiKey = process.env.RESEND_API_KEY?.trim();
   if (resendApiKey) {
     const from = process.env.EMAIL_FROM?.trim() || 'Swasthyam Healthcare <onboarding@resend.dev>';
@@ -48,39 +52,72 @@ async function deliverEmail({
       const body = await res.json().catch(() => ({}));
       throw new Error(body?.message || 'Failed to send email via Resend');
     }
-    return;
+    return {};
   }
 
   const smtpUser = (process.env.SMTP_USER || process.env.EMAIL_USER)?.trim();
   const smtpPass = (process.env.SMTP_PASS || process.env.EMAIL_PASS)?.trim();
 
-  if (!smtpUser || !smtpPass) {
-    throw new EmailConfigError(
-      'Email delivery is not configured. Set SMTP_USER and SMTP_PASS (e.g. Gmail App Password) or RESEND_API_KEY in .env.local / Vercel Environment Variables.'
-    );
+  if (smtpUser && smtpPass) {
+    const smtpHost = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+    const smtpPort = Number(process.env.SMTP_PORT || 465);
+    const from = process.env.SMTP_FROM?.trim() || process.env.EMAIL_FROM?.trim() || smtpUser;
+
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpPort === 465,
+      auth: {
+        user: smtpUser,
+        pass: smtpPass,
+      },
+    });
+
+    await transporter.sendMail({
+      from,
+      to,
+      subject,
+      text,
+      html,
+    });
+    return {};
   }
 
-  const smtpHost = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
-  const smtpPort = Number(process.env.SMTP_PORT || 465);
-  const from = process.env.SMTP_FROM?.trim() || process.env.EMAIL_FROM?.trim() || smtpUser;
+  // Dev-only fallback: use Nodemailer's Ethereal sandbox inbox when SMTP/Resend isn't configured locally
+  if (process.env.NODE_ENV === 'development') {
+    try {
+      const testAccount = await nodemailer.createTestAccount();
+      const testTransporter = nodemailer.createTransport({
+        host: testAccount.smtp.host,
+        port: testAccount.smtp.port,
+        secure: testAccount.smtp.secure,
+        auth: {
+          user: testAccount.user,
+          pass: testAccount.pass,
+        },
+      });
 
-  const transporter = nodemailer.createTransport({
-    host: smtpHost,
-    port: smtpPort,
-    secure: smtpPort === 465,
-    auth: {
-      user: smtpUser,
-      pass: smtpPass,
-    },
-  });
+      const info = await testTransporter.sendMail({
+        from: `"Swasthyam Healthcare (Dev)" <${testAccount.user}>`,
+        to,
+        subject,
+        text,
+        html,
+      });
 
-  await transporter.sendMail({
-    from,
-    to,
-    subject,
-    text,
-    html,
-  });
+      const preview = nodemailer.getTestMessageUrl(info);
+      if (preview) {
+        console.info(`[Dev Email Preview for ${to}]: ${preview}`);
+        return { previewUrl: preview };
+      }
+    } catch (etherealErr) {
+      console.warn('Ethereal dev fallback failed:', etherealErr);
+    }
+  }
+
+  throw new EmailConfigError(
+    'Email delivery is not configured. Set SMTP_USER and SMTP_PASS (e.g. Gmail App Password) or RESEND_API_KEY in .env.local / Vercel Environment Variables.'
+  );
 }
 
 export async function sendDoctorCredentialEmail({
@@ -88,7 +125,7 @@ export async function sendDoctorCredentialEmail({
   name,
   credentialId,
   licenseNumber,
-}: SendCredentialEmailParams): Promise<void> {
+}: SendCredentialEmailParams): Promise<EmailDeliveryResult> {
   const subject = 'Swasthyam Doctor Account Approved — Your Login Credential ID';
   const text = [
     `Hello Dr. ${name},`,
@@ -129,7 +166,7 @@ export async function sendDoctorCredentialEmail({
     </div>
   `;
 
-  await deliverEmail({ to, subject, text, html });
+  return deliverEmail({ to, subject, text, html });
 }
 
 export async function sendPatientOtpEmail({
@@ -137,7 +174,7 @@ export async function sendPatientOtpEmail({
   name,
   otp,
   purpose = 'register',
-}: SendPatientOtpParams): Promise<void> {
+}: SendPatientOtpParams): Promise<EmailDeliveryResult> {
   const actionLabel = purpose === 'login' ? 'Patient Login Verification' : 'First-Time Patient Registration';
   const subject = `Swasthyam ${actionLabel} — Your OTP Code`;
   const greeting = name ? `Hello ${name},` : 'Hello,';
@@ -170,5 +207,5 @@ export async function sendPatientOtpEmail({
     </div>
   `;
 
-  await deliverEmail({ to, subject, text, html });
+  return deliverEmail({ to, subject, text, html });
 }

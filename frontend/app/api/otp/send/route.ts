@@ -47,13 +47,16 @@ export async function POST(request: NextRequest) {
     }
 
     const { otp, otpToken, expiresAt } = createEmailOtp(email, purpose);
-    await sendPatientOtpEmail({ to: email, name, otp, purpose });
+    const delivery = await sendPatientOtpEmail({ to: email, name, otp, purpose });
 
     return NextResponse.json({
       sent: true,
       otpToken,
       expiresAt,
-      message: `A 6-digit OTP has been sent to ${email}.`,
+      ...(delivery.previewUrl ? { previewUrl: delivery.previewUrl } : {}),
+      message: delivery.previewUrl
+        ? `Dev mode (no SMTP set): OTP email generated for ${email}.`
+        : `A 6-digit OTP has been sent to ${email}.`,
     });
   } catch (error) {
     console.error('Send OTP Error:', error);

@@ -22,6 +22,7 @@ export default function SignUp() {
 
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+  const [previewUrl, setPreviewUrl] = useState('');
   const [registered, setRegistered] = useState(false);
   const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -32,6 +33,7 @@ export default function SignUp() {
     e.preventDefault();
     setError('');
     setInfo('');
+    setPreviewUrl('');
 
     if (password.length < 6) {
       setError('Password must be at least 6 characters long.');
@@ -56,6 +58,7 @@ export default function SignUp() {
       setOtpToken(data.otpToken);
       setOtpSent(true);
       setInfo(data.message || `A 6-digit OTP has been sent to ${email.trim()}.`);
+      if (data?.previewUrl) setPreviewUrl(data.previewUrl);
     } catch (err: any) {
       console.warn('Send Email OTP error:', err);
       setError(err.message || 'Failed to send OTP to your email.');
@@ -68,6 +71,7 @@ export default function SignUp() {
     e.preventDefault();
     setError('');
     setInfo('');
+    setPreviewUrl('');
     setIsLoading(true);
 
     try {
@@ -129,6 +133,7 @@ export default function SignUp() {
     setIsGoogleLoading(true);
     setError('');
     setInfo('');
+    setPreviewUrl('');
 
     try {
       const result = await signInWithGoogle();
@@ -208,8 +213,18 @@ export default function SignUp() {
             )}
 
             {info && !error && (
-              <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-2.5 rounded-md text-sm">
-                {info}
+              <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-2.5 rounded-md text-sm space-y-1">
+                <p>{info}</p>
+                {previewUrl && (
+                  <a
+                    href={previewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block font-semibold underline text-green-900"
+                  >
+                    Open Test Email Preview
+                  </a>
+                )}
               </div>
             )}
 

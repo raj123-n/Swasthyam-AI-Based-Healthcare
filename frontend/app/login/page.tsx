@@ -22,6 +22,7 @@ export default function Login() {
 
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+  const [previewUrl, setPreviewUrl] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const router = useRouter();
@@ -68,7 +69,11 @@ export default function Login() {
       setPendingOtpEmail(targetEmail);
       setOtpToken(otpData.otpToken);
       setNeedsFirstTimeOtp(true);
-      setInfo(`First-time login verification: a 6-digit OTP has been sent to ${targetEmail}.`);
+      setPreviewUrl(otpData?.previewUrl || '');
+      setInfo(
+        otpData?.message ||
+          `First-time login verification: a 6-digit OTP has been sent to ${targetEmail}.`
+      );
       return;
     }
 
@@ -164,8 +169,18 @@ export default function Login() {
             )}
 
             {info && !error && (
-              <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-2.5 rounded-md text-sm">
-                {info}
+              <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-2.5 rounded-md text-sm space-y-1">
+                <p>{info}</p>
+                {previewUrl && (
+                  <a
+                    href={previewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block font-semibold underline text-green-900"
+                  >
+                    Open Test Email Preview
+                  </a>
+                )}
               </div>
             )}
 

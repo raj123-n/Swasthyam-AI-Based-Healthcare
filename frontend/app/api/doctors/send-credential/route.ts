@@ -90,7 +90,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await sendDoctorCredentialEmail({
+    const delivery = await sendDoctorCredentialEmail({
       to: email,
       name,
       credentialId,
@@ -100,7 +100,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       sent: true,
       email,
-      message: `Your Doctor Credential ID has been sent to ${email}.`,
+      ...(delivery.previewUrl ? { previewUrl: delivery.previewUrl } : {}),
+      message: delivery.previewUrl
+        ? `Dev mode (no SMTP set): Credential email generated for ${email}.`
+        : `Your Doctor Credential ID has been sent to ${email}.`,
     });
   } catch (error) {
     console.error('Send Credential Email Error:', error);
