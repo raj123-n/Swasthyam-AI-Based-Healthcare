@@ -1,0 +1,112 @@
+import nodemailer from 'nodemailer';
+
+interface SendCredentialEmailParams {
+  to: string;
+  name: string;
+  credentialId: string;
+  licenseNumber?: string;
+}
+
+export class EmailConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EmailConfigError';
+  }
+}
+
+export async function sendDoctorCredentialEmail({
+  to,
+  name,
+  credentialId,
+  licenseNumber,
+}: SendCredentialEmailParams): Promise<void> {
+  const subject = 'Swasthyam Doctor Account Approved — Your Login Credential ID';
+  const text = [
+    `Hello Dr. ${name},`,
+    '',
+    'Your doctor registration on Swasthyam has been approved by the administrator.',
+    '',
+    `Verified Doctor Credential ID: ${credentialId}`,
+    licenseNumber ? `Medical License Number: ${licenseNumber}` : '',
+    '',
+    'Use your registered email, password, and this Doctor Credential ID on the Doctor Login page to access your dashboard.',
+    'Please keep this credential confidential.',
+    '',
+    'Regards,',
+    'Swasthyam Healthcare Team',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 10px;">
+      <h2 style="color: #166534; margin-top: 0;">Doctor Account Approved</h2>
+      <p style="color: #374151;">Hello <strong>Dr. ${name}</strong>,</p>
+      <p style="color: #374151;">
+        Your doctor registration on <strong>Swasthyam</strong> has been approved. Use the confidential Doctor Credential ID below to sign in to the Doctor Dashboard:
+      </p>
+      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 16px; text-align: center; margin: 20px 0;">
+        <div style="font-size: 12px; color: #15803d; text-transform: uppercase; letter-spacing: 0.08em;">Verified Doctor Credential ID</div>
+        <div style="font-size: 24px; font-weight: bold; font-family: monospace; color: #14532d; margin-top: 6px;">${credentialId}</div>
+      </div>
+      ${
+        licenseNumber
+          ? `<p style="font-size: 13px; color: #4b5563;">Verified License Number: <strong>${licenseNumber}</strong></p>`
+          : ''
+      }
+      <p style="font-size: 13px; color: #6b7280;">
+        Please keep this credential confidential and do not share it with anyone.
+      </p>
+    </div>
+  `;
+
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  if (resendApiKey) {
+    const from = process.env.EMAIL_FROM?.trim() || 'Swasthyam Healthcare <onboarding@resend.dev>';
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from, to: [to], subject, text, html }),
+    });
+
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body?.message || 'Failed to send email via Resend');
+    }
+    return;
+  }
+
+  const smtpUser = (process.env.SMTP_USER || process.env.EMAIL_USER)?.trim();
+  const smtpPass = (process.env.SMTP_PASS || process.env.EMAIL_PASS)?.trim();
+
+  if (!smtpUser || !smtpPass) {
+    throw new EmailConfigError(
+      'Email delivery is not configured. Set SMTP_USER and SMTP_PASS (e.g. Gmail App Password) or RESEND_API_KEY in .env.local / Vercel Environment Variables.'
+    );
+  }
+
+  const smtpHost = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+  const smtpPort = Number(process.env.SMTP_PORT || 465);
+  const from = process.env.SMTP_FROM?.trim() || process.env.EMAIL_FROM?.trim() || smtpUser;
+
+  const transporter = nodemailer.createTransport({
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpPort === 465,
+    auth: {
+      user: smtpUser,
+      pass: smtpPass,
+    },
+  });
+
+  await transporter.sendMail({
+    from,
+    to,
+    subject,
+    text,
+    html,
+  });
+}

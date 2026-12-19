@@ -8,20 +8,85 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import Link from 'next/link';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Mail } from 'lucide-react';
 
 export default function DoctorLoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [credentialId, setCredentialId] = useState('');
   const [error, setError] = useState('');
+  const [infoMessage, setInfoMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
   const router = useRouter();
+
+  const mapAuthError = (err: any) => {
+    if (
+      err.code === 'auth/user-not-found' ||
+      err.code === 'auth/wrong-password' ||
+      err.code === 'auth/invalid-credential'
+    ) {
+      return 'Invalid email or password';
+    }
+    if (err.code === 'auth/too-many-requests') {
+      return 'Too many failed attempts. Please try again later.';
+    }
+    return err.message || 'Authentication failed';
+  };
+
+  const handleSendCredentialEmail = async () => {
+    setError('');
+    setInfoMessage('');
+
+    if (!email.trim() || !password) {
+      setError('Enter your registered email and password first so we can verify your identity and email your approved credential.');
+      return;
+    }
+
+    setIsSendingEmail(true);
+    try {
+      if (!auth) {
+        throw new Error(
+          'Firebase is not configured. Ensure NEXT_PUBLIC_FIREBASE_* environment variables are set and restart the server.'
+        );
+      }
+
+      const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const user = userCredential.user;
+      const idToken = await user.getIdToken();
+
+      const res = await fetch('/api/doctors/send-credential', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid: user.uid,
+          idToken,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      await auth.signOut();
+
+      if (!res.ok) {
+        throw new Error(data?.error || 'Failed to email Doctor Credential ID.');
+      }
+
+      setInfoMessage(
+        data?.message || `Your approved Doctor Credential ID has been sent to ${email.trim()}.`
+      );
+    } catch (err: any) {
+      console.warn('Send credential email warning:', err);
+      setError(mapAuthError(err));
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
     setError('');
+    setInfoMessage('');
 
     try {
       if (!auth) {
@@ -31,7 +96,7 @@ export default function DoctorLoginPage() {
       }
 
       if (!credentialId.trim()) {
-        throw new Error('Please enter your backend-verified Doctor Credential ID.');
+        throw new Error('Please enter the Doctor Credential ID sent to your registered email.');
       }
 
       // 1. Authenticate with Firebase Auth
@@ -62,17 +127,8 @@ export default function DoctorLoginPage() {
 
       router.push('/doctor/dashboard');
     } catch (error: any) {
-      if (
-        error.code === 'auth/user-not-found' ||
-        error.code === 'auth/wrong-password' ||
-        error.code === 'auth/invalid-credential'
-      ) {
-        setError('Invalid email or password');
-      } else if (error.code === 'auth/too-many-requests') {
-        setError('Too many failed attempts. Please try again later.');
-      } else {
-        setError(error.message || 'Failed to login');
-      }
+      console.warn('Doctor login warning:', error);
+      setError(mapAuthError(error));
     } finally {
       setIsLoading(false);
     }
@@ -84,15 +140,22 @@ export default function DoctorLoginPage() {
         <CardHeader>
           <CardTitle className="text-2xl font-bold text-center">Doctor Login</CardTitle>
           <CardDescription className="text-center">
-            Sign in with your verified Doctor Credential ID issued during registration
+            Sign in with your email, password, and the Doctor Credential ID sent after Firebase approval
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleLogin} className="space-y-4">
             {error && (
-              <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-md flex items-center gap-2">
-                <AlertCircle size={16} />
+              <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-md flex items-start gap-2">
+                <AlertCircle size={16} className="mt-0.5 flex-shrink-0" />
                 <p className="text-sm">{error}</p>
+              </div>
+            )}
+
+            {infoMessage && (
+              <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-md flex items-start gap-2">
+                <CheckCircle2 size={16} className="mt-0.5 flex-shrink-0 text-green-600" />
+                <p className="text-sm">{infoMessage}</p>
               </div>
             )}
 
@@ -127,9 +190,20 @@ export default function DoctorLoginPage() {
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="credentialId" className="block text-sm font-medium text-gray-700">
-                Verified Doctor Credential ID
-              </label>
+              <div className="flex items-center justify-between">
+                <label htmlFor="credentialId" className="block text-sm font-medium text-gray-700">
+                  Verified Doctor Credential ID
+                </label>
+                <button
+                  type="button"
+                  onClick={handleSendCredentialEmail}
+                  disabled={isSendingEmail}
+                  className="text-xs font-medium text-indigo-600 hover:text-indigo-500 inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  {isSendingEmail ? 'Sending email...' : 'Email My Credential'}
+                </button>
+              </div>
               <Input
                 id="credentialId"
                 type="text"
@@ -140,7 +214,7 @@ export default function DoctorLoginPage() {
                 placeholder="DOC-XXXXXXXX"
               />
               <p className="text-xs text-gray-500">
-                Issued and verified by the backend when you first registered
+                Approved in Firebase? Enter your email &amp; password and click &quot;Email My Credential&quot; to receive it in your inbox.
               </p>
             </div>
 
@@ -153,7 +227,7 @@ export default function DoctorLoginPage() {
           <p className="text-sm text-gray-600">
             First time here?{' '}
             <Link href="/doctor/signup" className="font-medium text-indigo-600 hover:text-indigo-500">
-              Register & verify account
+              Register for approval
             </Link>
           </p>
         </CardFooter>

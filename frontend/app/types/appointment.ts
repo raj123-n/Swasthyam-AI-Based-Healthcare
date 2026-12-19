@@ -1,6 +1,7 @@
 export interface Appointment {
   _id: string;
   patientName: string;
+  patientPhone?: string;
   patientEmail: string;
   doctorEmail: string;
   appointmentDate: string;
