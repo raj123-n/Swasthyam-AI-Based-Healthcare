@@ -55,12 +55,15 @@ async function deliverEmail({
     return {};
   }
 
-  const smtpUser = (process.env.SMTP_USER || process.env.EMAIL_USER)?.trim();
-  const smtpPass = (process.env.SMTP_PASS || process.env.EMAIL_PASS)?.trim();
+  const rawUser = (process.env.SMTP_USER || process.env.EMAIL_USER)?.trim().replace(/^['"]|['"]$/g, '');
+  const rawPass = (process.env.SMTP_PASS || process.env.EMAIL_PASS)?.trim().replace(/^['"]|['"]$/g, '');
 
-  if (smtpUser && smtpPass) {
+  if (rawUser && rawPass) {
     const smtpHost = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
     const smtpPort = Number(process.env.SMTP_PORT || 465);
+    const smtpUser = rawUser;
+    // Gmail App Passwords are often copied with spaces (e.g. "abcd efgh ijkl mnop")
+    const smtpPass = smtpHost.includes('gmail') ? rawPass.replace(/\s+/g, '') : rawPass;
     const from = process.env.SMTP_FROM?.trim() || process.env.EMAIL_FROM?.trim() || smtpUser;
 
     const transporter = nodemailer.createTransport({
@@ -73,13 +76,23 @@ async function deliverEmail({
       },
     });
 
-    await transporter.sendMail({
-      from,
-      to,
-      subject,
-      text,
-      html,
-    });
+    try {
+      await transporter.sendMail({
+        from,
+        to,
+        subject,
+        text,
+        html,
+      });
+    } catch (smtpErr: any) {
+      const msg = String(smtpErr?.message || '');
+      if (smtpErr?.code === 'EAUTH' || msg.includes('535') || msg.includes('BadCredentials')) {
+        throw new Error(
+          'Gmail rejected SMTP_USER / SMTP_PASS (535 BadCredentials). Regular Gmail passwords do not work—generate a 16-character Google App Password (Google Account → Security → 2-Step Verification → App passwords) and put it in SMTP_PASS.'
+        );
+      }
+      throw smtpErr;
+    }
     return {};
   }
 
