@@ -1,9 +1,17 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Doctor collection rules
+    // Doctor collection rules:
+    // Doctors can only create their own pending profile (isApproved == false) and read it.
+    // Approval (setting isApproved = true) must be done by an admin in Firebase Console / Admin SDK.
     match /doctors/{doctorId} {
-      allow create, read, update: if request.auth != null && request.auth.uid == doctorId;
+      allow create: if request.auth != null
+        && request.auth.uid == doctorId
+        && request.resource.data.isApproved == false
+        && request.resource.data.isVerified == false
+        && request.resource.data.role == 'doctor';
+      allow read: if request.auth != null && request.auth.uid == doctorId;
+      allow update, delete: if false;
     }
 
     // Appointment collection rules

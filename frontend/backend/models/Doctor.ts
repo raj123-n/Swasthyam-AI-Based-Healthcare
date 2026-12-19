@@ -39,11 +39,11 @@ const doctorSchema = new mongoose.Schema(
     },
     isVerified: {
       type: Boolean,
-      default: true,
+      default: false,
     },
     isApproved: {
       type: Boolean,
-      default: true,
+      default: false,
     },
     role: {
       type: String,

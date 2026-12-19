@@ -2,6 +2,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import connectDB from '@/backend/config/db';
 import Doctor from '@/backend/models/Doctor';
 
+interface FirestoreDoctorFields {
+  isApproved?: { booleanValue?: boolean };
+  isVerified?: { booleanValue?: boolean };
+  role?: { stringValue?: string };
+  verificationCredential?: { stringValue?: string };
+  name?: { stringValue?: string };
+  email?: { stringValue?: string };
+  licenseNumber?: { stringValue?: string };
+  specialization?: { stringValue?: string; nullValue?: null };
+}
+
 export async function POST(request: NextRequest) {
   try {
     await connectDB();
@@ -10,63 +21,113 @@ export async function POST(request: NextRequest) {
     const uid = String(data?.uid || '').trim();
     const email = String(data?.email || '').trim().toLowerCase();
     const credentialId = String(data?.credentialId || '').trim().toUpperCase();
+    const idToken = String(data?.idToken || '').trim();
 
-    if ((!uid && !email) || !credentialId) {
+    if (!uid || !credentialId || !idToken) {
       return NextResponse.json(
-        { error: 'Doctor credential ID and account identifier are required.' },
+        { error: 'Doctor UID, Firebase ID token, and Doctor Credential ID are required.' },
         { status: 400 }
       );
     }
 
-    const doctor = await Doctor.findOne(uid ? { uid } : { email }).lean() as {
-      uid: string;
-      email: string;
-      name: string;
-      licenseNumber: string;
-      specialization?: string | null;
-      verificationCredential: string;
-      isVerified?: boolean;
-      isApproved?: boolean;
-      role?: string;
-    } | null;
-
-    if (!doctor) {
+    const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
+    if (!projectId) {
       return NextResponse.json(
-        { error: 'Doctor profile not found in backend. Please register on Doctor Sign Up first.' },
+        { error: 'Firebase project configuration (NEXT_PUBLIC_FIREBASE_PROJECT_ID) is missing.' },
+        { status: 500 }
+      );
+    }
+
+    // Authoritative check against Firebase Firestore using the authenticated doctor's ID token
+    const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/(default)/documents/doctors/${encodeURIComponent(uid)}`;
+
+    const fsRes = await fetch(firestoreUrl, {
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+      cache: 'no-store',
+    });
+
+    if (fsRes.status === 404) {
+      return NextResponse.json(
+        { error: 'Doctor registration record not found in Firebase Firestore.' },
         { status: 404 }
       );
     }
 
-    if (doctor.role !== 'doctor' || doctor.isVerified === false || doctor.isApproved === false) {
+    if (!fsRes.ok) {
+      const errBody = await fsRes.json().catch(() => ({}));
+      const fsMsg = errBody?.error?.message || 'Unable to verify doctor approval status in Firebase.';
+      return NextResponse.json({ error: fsMsg }, { status: 403 });
+    }
+
+    const fsDoc = await fsRes.json();
+    const fields: FirestoreDoctorFields = fsDoc?.fields || {};
+
+    const fsApproved = fields.isApproved?.booleanValue === true;
+    const fsRole = fields.role?.stringValue || 'doctor';
+    const fsCredential = (fields.verificationCredential?.stringValue || '').trim().toUpperCase();
+
+    if (fsRole !== 'doctor') {
       return NextResponse.json(
-        { error: 'Doctor account is not verified by the backend yet.' },
+        { error: 'Unauthorized access. This portal is for doctors only.' },
         { status: 403 }
       );
     }
 
-    if (doctor.verificationCredential?.toUpperCase() !== credentialId) {
+    if (!fsApproved) {
       return NextResponse.json(
-        { error: 'Invalid Doctor Credential ID. Please enter the credential issued during registration.' },
+        {
+          error:
+            'Your doctor account is pending administrator approval in Firebase. Please wait for approval before signing in.',
+        },
+        { status: 403 }
+      );
+    }
+
+    const dbDoctor = await Doctor.findOne({ uid }).lean() as {
+      verificationCredential?: string;
+    } | null;
+
+    const expectedCredential = (fsCredential || dbDoctor?.verificationCredential || '').toUpperCase();
+    if (!expectedCredential || expectedCredential !== credentialId) {
+      return NextResponse.json(
+        {
+          error:
+            'Invalid Doctor Credential ID. Please enter the exact credential assigned in your approved Firebase profile.',
+        },
         { status: 401 }
       );
     }
 
+    // Sync Firebase approval status into MongoDB
+    const syncedDoctor = await Doctor.findOneAndUpdate(
+      { uid },
+      {
+        $set: {
+          uid,
+          email: (fields.email?.stringValue || email).toLowerCase(),
+          name: fields.name?.stringValue || 'Doctor',
+          licenseNumber: fields.licenseNumber?.stringValue || 'VERIFIED',
+          specialization: fields.specialization?.stringValue || null,
+          verificationCredential: expectedCredential,
+          isApproved: true,
+          isVerified: true,
+          role: 'doctor',
+        },
+      },
+      { upsert: true, new: true }
+    ).lean();
+
     return NextResponse.json({
       verified: true,
-      doctor: {
-        uid: doctor.uid,
-        email: doctor.email,
-        name: doctor.name,
-        licenseNumber: doctor.licenseNumber,
-        specialization: doctor.specialization || null,
-        verificationCredential: doctor.verificationCredential,
-        isVerified: doctor.isVerified,
-        role: doctor.role,
-      },
+      doctor: syncedDoctor,
     });
   } catch (error) {
     console.error('Doctor Verify Error:', error);
-    const message = error instanceof Error ? error.message : 'Failed to verify doctor credential';
+    const message = error instanceof Error ? error.message : 'Failed to verify doctor approval';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

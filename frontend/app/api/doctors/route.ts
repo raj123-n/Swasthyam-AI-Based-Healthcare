@@ -27,14 +27,17 @@ export async function POST(request: NextRequest) {
 
     if (licenseNumber.length < 4) {
       return NextResponse.json(
-        { error: 'Medical license number must be at least 4 characters for verification.' },
+        { error: 'Medical license number must be at least 4 characters.' },
         { status: 400 }
       );
     }
 
     const existingByUid = await Doctor.findOne({ uid }).lean();
     if (existingByUid) {
-      return NextResponse.json(existingByUid, { status: 200 });
+      return NextResponse.json(
+        { error: 'This doctor account is already registered and pending/awaiting verification.' },
+        { status: 409 }
+      );
     }
 
     const duplicate = await Doctor.findOne({
@@ -57,15 +60,28 @@ export async function POST(request: NextRequest) {
       licenseNumber,
       specialization,
       verificationCredential,
-      isVerified: true,
-      isApproved: true,
+      isVerified: false,
+      isApproved: false,
       role: 'doctor',
     });
 
-    return NextResponse.json(doctor, { status: 201 });
+    return NextResponse.json(
+      {
+        uid: doctor.uid,
+        email: doctor.email,
+        name: doctor.name,
+        licenseNumber: doctor.licenseNumber,
+        specialization: doctor.specialization,
+        verificationCredential: doctor.verificationCredential,
+        isVerified: doctor.isVerified,
+        isApproved: doctor.isApproved,
+        role: doctor.role,
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error('Doctor POST Error:', error);
-    const message = error instanceof Error ? error.message : 'Failed to verify and register doctor';
+    const message = error instanceof Error ? error.message : 'Failed to register doctor';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
@@ -82,16 +98,56 @@ export async function GET(request: NextRequest) {
     }
 
     const query = uid ? { uid } : { email };
-    const doctor = await Doctor.findOne(query).lean();
+    const doctor = await Doctor.findOne(query).lean() as {
+      uid: string;
+      email: string;
+      name: string;
+      licenseNumber: string;
+      specialization?: string | null;
+      verificationCredential?: string;
+      isVerified?: boolean;
+      isApproved?: boolean;
+      role?: string;
+    } | null;
 
     if (!doctor) {
       return NextResponse.json({ error: 'Doctor account not found' }, { status: 404 });
     }
 
-    return NextResponse.json(doctor);
+    const approved = doctor.isApproved === true && doctor.isVerified === true;
+
+    return NextResponse.json({
+      uid: doctor.uid,
+      email: doctor.email,
+      name: doctor.name,
+      licenseNumber: doctor.licenseNumber,
+      specialization: doctor.specialization || null,
+      isVerified: Boolean(doctor.isVerified),
+      isApproved: Boolean(doctor.isApproved),
+      role: doctor.role || 'doctor',
+      ...(approved ? { verificationCredential: doctor.verificationCredential } : {}),
+    });
   } catch (error) {
     console.error('Doctor GET Error:', error);
     const message = error instanceof Error ? error.message : 'Failed to fetch doctor profile';
     return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    await connectDB();
+    const { searchParams } = new URL(request.url);
+    const uid = searchParams.get('uid')?.trim();
+
+    if (!uid) {
+      return NextResponse.json({ error: 'uid is required' }, { status: 400 });
+    }
+
+    await Doctor.deleteOne({ uid, isApproved: false });
+    return NextResponse.json({ deleted: true });
+  } catch (error) {
+    console.error('Doctor DELETE Error:', error);
+    return NextResponse.json({ error: 'Failed to clean up pending doctor' }, { status: 500 });
   }
 }

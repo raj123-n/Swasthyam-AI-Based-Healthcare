@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import Link from 'next/link';
-import { AlertCircle, CheckCircle2, Copy, Check } from 'lucide-react';
+import { AlertCircle, Clock } from 'lucide-react';
 import type { DoctorSignUpData } from '@/app/types/doctor';
 
 export default function DoctorSignUpPage() {
@@ -21,23 +21,11 @@ export default function DoctorSignUpPage() {
   });
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [issuedCredential, setIssuedCredential] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleCopyCredential = async () => {
-    if (!issuedCredential) return;
-    try {
-      await navigator.clipboard.writeText(issuedCredential);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore clipboard errors
-    }
   };
 
   const handleSignUp = async (e: React.FormEvent) => {
@@ -46,7 +34,7 @@ export default function DoctorSignUpPage() {
     setError('');
 
     try {
-      if (!auth) {
+      if (!auth || !db) {
         throw new Error(
           'Firebase is not configured. Ensure NEXT_PUBLIC_FIREBASE_* environment variables are set and restart the server.'
         );
@@ -68,7 +56,7 @@ export default function DoctorSignUpPage() {
       );
       const user = userCredential.user;
 
-      // 2. Verify with backend and receive issued Doctor Credential ID
+      // 2. Register pending doctor in backend (generates confidential credential, isApproved: false)
       const backendResponse = await fetch('/api/doctors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -90,33 +78,42 @@ export default function DoctorSignUpPage() {
           // ignore cleanup errors
         }
         throw new Error(
-          backendData?.error || 'Backend verification failed. Please check your details and try again.'
+          backendData?.error || 'Backend registration failed. Please check your details and try again.'
         );
       }
 
-      // 3. Best-effort sync to Firestore
+      // 3. Create pending doctor document in Firebase Firestore for admin approval
       try {
-        if (db) {
-          await setDoc(doc(db, 'doctors', user.uid), {
-            uid: user.uid,
-            email: formData.email.trim().toLowerCase(),
-            name: formData.name.trim(),
-            licenseNumber: formData.licenseNumber.trim(),
-            specialization: formData.specialization?.trim() || null,
-            verificationCredential: backendData.verificationCredential,
-            createdAt: serverTimestamp(),
-            isVerified: true,
-            isApproved: true,
-            role: 'doctor',
-          });
+        await setDoc(doc(db, 'doctors', user.uid), {
+          uid: user.uid,
+          email: formData.email.trim().toLowerCase(),
+          name: formData.name.trim(),
+          licenseNumber: formData.licenseNumber.trim(),
+          specialization: formData.specialization?.trim() || null,
+          verificationCredential: backendData.verificationCredential,
+          createdAt: serverTimestamp(),
+          isVerified: false,
+          isApproved: false,
+          role: 'doctor',
+        });
+      } catch (firestoreError: any) {
+        console.error('Firestore Error:', firestoreError);
+        await fetch(`/api/doctors?uid=${encodeURIComponent(user.uid)}`, { method: 'DELETE' }).catch(() => {});
+        try {
+          await user.delete();
+        } catch {
+          // ignore cleanup errors
         }
-      } catch (firestoreError) {
-        console.warn('Firestore mirror skipped:', firestoreError);
+        throw new Error(
+          firestoreError.code === 'permission-denied'
+            ? 'Firestore permission denied. Publish frontend/firestore.rules in Firebase Console → Firestore Database → Rules.'
+            : 'Failed to create pending doctor record in Firebase Firestore.'
+        );
       }
 
-      // 4. Require explicit sign-in on /doctor/login using the issued credential
+      // 4. Sign out until administrator approves the account in Firebase Console
       await auth.signOut();
-      setIssuedCredential(backendData.verificationCredential);
+      setSubmitted(true);
     } catch (error: any) {
       console.error('Signup Error:', error);
       if (error.code === 'auth/email-already-in-use') {
@@ -133,44 +130,30 @@ export default function DoctorSignUpPage() {
     }
   };
 
-  if (issuedCredential) {
+  if (submitted) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-        <Card className="w-full max-w-md border-green-200">
+        <Card className="w-full max-w-md border-amber-200">
           <CardHeader className="text-center">
-            <CheckCircle2 className="h-12 w-12 text-green-600 mx-auto mb-2" />
-            <CardTitle className="text-2xl font-bold text-green-800">
-              Account Verified by Backend
+            <Clock className="h-12 w-12 text-amber-600 mx-auto mb-2" />
+            <CardTitle className="text-2xl font-bold text-gray-900">
+              Pending Firebase Admin Approval
             </CardTitle>
             <CardDescription>
-              Save your backend-verified Doctor Credential ID. You will need it to sign in on the Doctor Sign In page.
+              Your doctor registration for <span className="font-medium">{formData.email}</span> has been submitted.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
-              <p className="text-xs uppercase tracking-wider text-green-700 font-medium mb-1">
-                Verified Doctor Credential ID
-              </p>
-              <div className="flex items-center justify-center gap-2">
-                <span className="text-xl font-mono font-bold text-green-900">
-                  {issuedCredential}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCopyCredential}
-                  className="h-8 px-2"
-                >
-                  {copied ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
-                </Button>
-              </div>
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm text-amber-900 space-y-2">
+              <p className="font-medium">What happens next?</p>
+              <ul className="list-disc pl-5 space-y-1">
+                <li>An administrator will review your Medical License Number in Firebase Firestore.</li>
+                <li>Once approved (`isApproved: true`), the administrator will share your confidential Doctor Credential ID.</li>
+                <li>You can sign in on the Doctor Login page only after approval.</li>
+              </ul>
             </div>
-            <p className="text-xs text-gray-600 text-center">
-              Registered email: <span className="font-medium">{formData.email}</span>
-            </p>
-            <Button asChild className="w-full bg-green-600 hover:bg-green-700">
-              <Link href="/doctor/login">Proceed to Doctor Sign In</Link>
+            <Button asChild variant="outline" className="w-full">
+              <Link href="/doctor/login">Go to Doctor Sign In</Link>
             </Button>
           </CardContent>
         </Card>
@@ -184,7 +167,7 @@ export default function DoctorSignUpPage() {
         <CardHeader>
           <CardTitle className="text-2xl font-bold text-center">Doctor Sign Up</CardTitle>
           <CardDescription className="text-center">
-            Register once to get your backend-verified Doctor Credential ID
+            Submit your medical credentials for Firebase administrator approval
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -260,7 +243,7 @@ export default function DoctorSignUpPage() {
                 placeholder="Enter your medical license number"
               />
               <p className="text-sm text-gray-500">
-                Verified by backend to issue your Doctor Credential ID
+                Reviewed in Firebase before your account is approved for sign-in
               </p>
             </div>
 
@@ -280,13 +263,13 @@ export default function DoctorSignUpPage() {
             </div>
 
             <Button type="submit" className="w-full" disabled={isLoading}>
-              {isLoading ? 'Verifying & Creating Account...' : 'Create & Verify Account'}
+              {isLoading ? 'Submitting for Approval...' : 'Submit Registration'}
             </Button>
           </form>
         </CardContent>
         <CardFooter className="justify-center">
           <p className="text-sm text-gray-600">
-            Already have a verified credential?{' '}
+            Already approved by admin?{' '}
             <Link href="/doctor/login" className="font-medium text-indigo-600 hover:text-indigo-500">
               Sign in
             </Link>

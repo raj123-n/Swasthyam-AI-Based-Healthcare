@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { auth } from '@/app/config/firebase';
+import { auth, db } from '@/app/config/firebase';
+import { doc, getDoc } from 'firebase/firestore';
 import { API_ENDPOINTS } from '@/app/config/api';
 import {
   Card,
@@ -53,6 +54,20 @@ export default function DoctorDashboard() {
         router.push('/doctor/login');
       } else {
         try {
+          if (!db) {
+            await auth.signOut();
+            router.push('/doctor/login');
+            return;
+          }
+
+          const doctorSnap = await getDoc(doc(db, 'doctors', user.uid));
+          const fsData = doctorSnap.exists() ? doctorSnap.data() : null;
+          if (!fsData || fsData.isApproved !== true || fsData.role !== 'doctor') {
+            await auth.signOut();
+            router.push('/doctor/login');
+            return;
+          }
+
           const docRes = await fetch(`/api/doctors?uid=${encodeURIComponent(user.uid)}`);
           if (!docRes.ok) {
             await auth.signOut();
@@ -60,7 +75,7 @@ export default function DoctorDashboard() {
             return;
           }
           const docData = await docRes.json();
-          if (docData.isVerified === false || docData.role !== 'doctor') {
+          if (docData.isApproved !== true || docData.role !== 'doctor') {
             await auth.signOut();
             router.push('/doctor/login');
             return;

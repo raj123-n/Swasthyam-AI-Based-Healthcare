@@ -37,8 +37,9 @@ export default function DoctorLoginPage() {
       // 1. Authenticate with Firebase Auth
       const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
       const user = userCredential.user;
+      const idToken = await user.getIdToken();
 
-      // 2. Verify doctor account & credential ID with backend
+      // 2. Verify Firebase Firestore approval & Doctor Credential ID on backend
       const verifyResponse = await fetch('/api/doctors/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -46,6 +47,7 @@ export default function DoctorLoginPage() {
           uid: user.uid,
           email: user.email,
           credentialId: credentialId.trim().toUpperCase(),
+          idToken,
         }),
       });
 
